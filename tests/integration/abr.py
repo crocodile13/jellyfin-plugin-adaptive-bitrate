@@ -34,6 +34,7 @@ TOKEN = ""
 USER_ID = ""
 problems: list[str] = []
 report: dict = {}
+ITEMS: dict = {}
 SOURCE_BITRATE = 8_000_000
 DURATION = 150
 
@@ -109,6 +110,44 @@ def media(folder: str):
         lines.append(f"{i + 1}\n00:{a // 60:02d}:{a % 60:02d},000 --> 00:{b // 60:02d}:{b % 60:02d},000\nSubtitle line {i + 1}\n")
     (d / "Adaptive Test Pattern (2026).en.srt").write_text("\n".join(lines), encoding="utf-8")
     log("vidéo de test :", sorted(p.name for p in d.iterdir()))
+    formats_media(folder, img, lines)
+
+
+FORMATS = "Adaptive Test Formats (2026)"
+
+
+def formats_media(folder: str, img: str, srt_lines: list[str]):
+    """Seconde vidéo, pour les formats de son et de sous-titres : image au-dessus d'une bande noire (un pixel clair dans la
+    bande = un sous-titre incrusté) ; son AC3 5.1 48 kHz (anglais, ré-encodé pour le navigateur) et AAC mono 44,1 kHz
+    (français) ; sous-titres SRT (anglais) et ASS (français) dans le fichier, même minutage que la première vidéo."""
+    d = Path(folder) / "movies" / FORMATS
+    src = Path(folder) / "formats-src"
+    d.mkdir(parents=True, exist_ok=True)
+    src.mkdir(parents=True, exist_ok=True)
+    (src / "en.srt").write_text("\n".join(srt_lines), encoding="utf-8")
+    ass = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1920", "PlayResY: 1080", "",
+           "[V4+ Styles]",
+           "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+           "Style: Default,Arial,64,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,2,20,20,60,1", "",
+           "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    for i in range(DURATION // 5):
+        a, b = i * 5, i * 5 + 4
+        ass.append(f"Dialogue: 0,0:{a // 60:02d}:{a % 60:02d}.00,0:{b // 60:02d}:{b % 60:02d}.00,Default,,0,0,0,,Ligne {i + 1}")
+    (src / "fr.ass").write_text("\n".join(ass) + "\n", encoding="utf-8")
+    subprocess.run(["docker", "run", "--rm", "--entrypoint", "/usr/lib/jellyfin-ffmpeg/ffmpeg", "-v", f"{d.resolve()}:/m", "-v", f"{src.resolve()}:/s", img,
+                    "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size=1920x864:rate=24:duration={DURATION}",
+                    "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={DURATION}",
+                    "-f", "lavfi", "-i", f"sine=frequency=550:sample_rate=44100:duration={DURATION}",
+                    "-i", "/s/en.srt", "-i", "/s/fr.ass",
+                    "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "4:s",
+                    "-vf", "pad=1920:1080:0:0:black", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "8M", "-maxrate", "8M",
+                    "-bufsize", "16M", "-g", "48", "-pix_fmt", "yuv420p",
+                    "-c:a:0", "ac3", "-b:a:0", "384k", "-ac:a:0", "6", "-c:a:1", "aac", "-b:a:1", "96k", "-ac:a:1", "1",
+                    "-c:s:0", "srt", "-c:s:1", "ass",
+                    "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fre",
+                    "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=fre",
+                    f"/m/{FORMATS}.mkv"], check=True)
+    log("vidéo des formats :", sorted(p.name for p in d.iterdir()))
 
 
 # ------------------------------------------------------------------ mise en place
@@ -132,7 +171,13 @@ def setup():
          {"name": "Movies", "collectionType": "movies", "refreshLibrary": "true"})
     def first_movie():
         items = (http("GET", "/Items", query={"IncludeItemTypes": "Movie", "Recursive": "true", "userId": USER_ID}) or {}).get("Items") or []
-        return items[0] if items else None   # bibliothèque encore vide pendant l'analyse : nouvel essai
+        by = {i.get("Name", ""): i for i in items}
+        main = next((i for n, i in by.items() if n.startswith("Adaptive Test Pattern")), None)
+        fmt = next((i for n, i in by.items() if n.startswith("Adaptive Test Formats")), None)
+        if main and fmt:
+            ITEMS["formats"] = fmt
+            return main
+        return None   # bibliothèque encore incomplète pendant l'analyse : nouvel essai
     try:
         item = wait("analyse de la bibliothèque", first_movie, timeout=120, every=5)
     except RuntimeError:
@@ -267,10 +312,123 @@ def api_checks(item):
         base = murl.split("/master.m3u8")[0] + "/"
         a, b = http("GET", base + v[0]["uri"]), http("GET", base + v[-1]["uri"])
         sa, sb = [[l for l in t.splitlines() if l and not l.startswith("#")] for t in (a, b)]
-        switch(base, sa, sb, 6, tolerance=0.6)   # copie : segments coupés aux images clés de la source
+        switch(base, sa, sb, 6, tolerance=0.6, same_cut=False)   # copie : segments coupés aux images clés de la source
+        timeline(base, a, b, 6, "vidéo copiée en tête")
 
     status = http("GET", "/AdaptiveBitrate/Status", query={"lang": "fr"})
     check(bool(status.get("sessions")) and status.get("compatible") is True, f"page de configuration : {len(status.get('sessions') or [])} lectures listées, compatible")
+
+
+def offset(base, playlist: str, k: int, name: str) -> float | None:
+    """Décalage entre les horodatages d'une qualité et le temps de la vidéo : premier horodatage du segment k moins la
+    durée des segments qui le précèdent (EXTINF)."""
+    durs = [float(x) for x in re.findall(r"#EXTINF:([\d.]+)", playlist)]
+    segs = [l for l in playlist.splitlines() if l and not l.startswith("#")]
+    f = PROBE / name
+    f.write_bytes(http("GET", base + segs[k], raw=True, timeout=300))
+    v = first_pts(probe(f), "video")
+    return None if v is None else v - sum(durs[:k])
+
+
+def timeline(base, pa: str, pb: str, k: int, what: str):
+    """Deux qualités sur la même ligne de temps (un sous-titre affiché selon le temps de la vidéo reste juste après un
+    changement de qualité)."""
+    oa, ob = offset(base, pa, k, f"ta{k}.ts"), offset(base, pb, k, f"tb{k}.ts")
+    d = None if oa is None or ob is None else abs(oa - ob)
+    check(d is not None and d <= 0.1, f"{what} : même ligne de temps que les qualités transcodées ({d if d is None else round(d * 1000)} ms d'écart)")
+
+
+def burned(base, playlist: str, name: str, what: str):
+    """Sous-titre incrusté : dans la bande noire sous l'image, la ligne 7 (30 à 34 s) disparaît à 34 s et la ligne 8
+    revient à 35 s. Instants des changements, en temps de la vidéo (segment contenant 34 et 35 s)."""
+    durs = [float(x) for x in re.findall(r"#EXTINF:([\d.]+)", playlist)]
+    segs = [l for l in playlist.splitlines() if l and not l.startswith("#")]
+    k = next(i for i in range(len(durs)) if sum(durs[:i + 1]) > 35.5 or i == len(durs) - 1)
+    k0 = next(i for i in range(len(durs)) if sum(durs[:i + 1]) > 33.5)
+    frames = []
+    for i in range(k0, k + 1):
+        f = PROBE / f"{name}{i}.ts"
+        f.write_bytes(http("GET", base + segs[i], raw=True, timeout=300))
+        first = first_pts(probe(f), "video")
+        r = subprocess.run(["docker", "exec", JF, "/usr/lib/jellyfin-ffmpeg/ffmpeg", "-hide_banner", "-i", "/probe/" + f.name, "-an",
+                            "-vf", "crop=iw:ih*0.16:0:ih*0.83,format=gray,blackframe=amount=99:threshold=40,showinfo", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        black = {int(m.group(1)) for m in re.finditer(r"\[Parsed_blackframe[^\]]*\] frame:(\d+)", r.stderr)}
+        for m in re.finditer(r"\[Parsed_showinfo[^\]]*\] n:\s*(\d+) pts:\s*\S+\s+pts_time:([\d.]+)", r.stderr):
+            if first is not None:
+                frames.append((sum(durs[:i]) + float(m.group(2)) - first, int(m.group(1)) not in black))
+    frames.sort()
+    off = next((t for (t, a), (_, b) in zip(frames, frames[1:]) if a and not b and t > 33), None)
+    on = next((t for (t, a), (_, b) in zip(frames, frames[1:]) if not a and b and t > 34.2), None)
+    ok = off is not None and on is not None and abs(off - 34) <= 0.15 and abs(on - 35) <= 0.15
+    check(ok, f"{what} : sous-titre incrusté qui disparaît à {off if off is None else round(off, 2)} s (34) et revient à {on if on is None else round(on, 2)} s (35)")
+    return off, on
+
+
+def hls_subtitles(base, master_text: str, pa: str, pb: str, what: str):
+    """Sous-titres livrés en HLS (WebVTT) : leur ligne de temps (X-TIMESTAMP-MAP) est celle de chaque qualité."""
+    m = re.search(r'#EXT-X-MEDIA:TYPE=SUBTITLES[^\n]*URI="([^"]+)"', master_text)
+    if not check(m is not None, f"{what} : piste de sous-titres HLS dans la playlist"):
+        return
+    sub_list = http("GET", base + m.group(1))
+    first = next(l for l in sub_list.splitlines() if l and not l.startswith("#"))
+    vtt = http("GET", base + first, raw=True).decode("utf-8", "replace")
+    tm = re.search(r"X-TIMESTAMP-MAP=([^\n]+)", vtt)
+    mpegts = re.search(r"MPEGTS:(\d+)", tm.group(1)) if tm else None
+    local = re.search(r"LOCAL:(\d+):(\d+):([\d.]+)", tm.group(1)) if tm else None
+    sub_off = None if not mpegts else int(mpegts.group(1)) / 90000 - (int(local.group(1)) * 3600 + int(local.group(2)) * 60 + float(local.group(3)) if local else 0)
+    # chaque ligne « Subtitle line N » commence à (N - 1) × 5 s du temps de la vidéo
+    cues = [(sum(float(x) * 60 ** i for i, x in enumerate(reversed(m.group(1).split(":")))), int(m.group(2)))
+            for m in re.finditer(r"([\d:.]+) --> [^\n]*\n(?:[^\n]+\n)*?[^\n]*Subtitle line (\d+)", vtt)]
+    cue_ok = bool(cues) and all(abs(t - (n - 1) * 5) <= 0.05 for t, n in cues)
+    oa, ob = offset(base, pa, 0, "sa0.ts"), offset(base, pb, 0, "sb0.ts")
+    da = None if sub_off is None or oa is None else abs(sub_off - oa)
+    db = None if sub_off is None or ob is None else abs(sub_off - ob)
+    check(da is not None and db is not None and da <= 0.1 and db <= 0.1 and cue_ok,
+          f"{what} : sous-titres HLS sur la ligne de temps des deux qualités (écarts {da if da is None else round(da * 1000)} et {db if db is None else round(db * 1000)} ms ; {len(cues)} lignes à leur place : {cue_ok})")
+
+
+def formats_checks(item):
+    """Formats de son et de sous-titres : son ré-encodé (AC3 5.1) ou copié (AAC mono 44,1 kHz), sous-titres du fichier
+    livrés en HLS ou incrustés (SRT, ASS) : rien ne se décale ni ne coupe d'une qualité à l'autre."""
+    streams = wait("analyse des pistes de la vidéo des formats", lambda: (lambda m: m if sum(1 for x in m if x["Type"] == "Subtitle") >= 2 else None)(
+        http("GET", f"/Items/{item['Id']}", query={"userId": USER_ID}).get("MediaStreams") or []), timeout=180)
+    audio = {x.get("Codec", "").lower(): x["Index"] for x in streams if x["Type"] == "Audio"}
+    subs = {x.get("Codec", "").lower(): x["Index"] for x in streams if x["Type"] == "Subtitle"}
+    report["formats_streams"] = {"audio": audio, "subtitles": subs}
+    check("ac3" in audio and "aac" in audio and any(c in subs for c in ("srt", "subrip")) and any(c in subs for c in ("ass", "ssa")),
+          f"vidéo des formats : son {sorted(audio)}, sous-titres {sorted(subs)}")
+    srt = subs.get("subrip", subs.get("srt"))
+    ass = subs.get("ass", subs.get("ssa"))
+    configure(Enabled=True, Scope="All", MaxRungs=4, Step=0.5, MinBitrateKbps=700, RungsAbove=0, PreferAdaptive=False)
+    hls_profile = dict(PROFILE, SubtitleProfiles=[{"Format": "vtt", "Method": "Hls"}])
+    for codec, what in (("ac3", "son AC3 5.1 ré-encodé"), ("aac", "son AAC mono 44,1 kHz copié")):
+        if codec not in audio or srt is None:
+            continue
+        _, murl, text = master(playback(item, 6_000_000, audio=audio[codec], subtitle=srt, profile=hls_profile))
+        v = variants(text or "")
+        if not check(len(v) >= 3, f"{what} : {len(v)} qualités"):
+            continue
+        base = murl.split("/master.m3u8")[0] + "/"
+        pa, pb = http("GET", base + v[0]["uri"]), http("GET", base + v[-1]["uri"])
+        sa, sb = [[l for l in t.splitlines() if l and not l.startswith("#")] for t in (pa, pb)]
+        switch(base, sa, sb, 5, tag=f"{what}, ")
+        switch(base, sb, sa, 9, tag=f"{what}, ")
+        hls_subtitles(base, text, pa, pb, f"{what}, sous-titres SRT du fichier")
+    for sub, what in ((srt, "SRT du fichier incrusté"), (ass, "ASS du fichier incrusté")):
+        if sub is None or "ac3" not in audio:
+            continue
+        burn = dict(PROFILE, SubtitleProfiles=[{"Format": "srt", "Method": "Encode"}, {"Format": "subrip", "Method": "Encode"},
+                                               {"Format": "ass", "Method": "Encode"}, {"Format": "ssa", "Method": "Encode"}])
+        _, murl, text = master(playback(item, 6_000_000, audio=audio["ac3"], subtitle=sub, profile=burn))
+        v = variants(text or "")
+        if not check(len(v) >= 3, f"{what} : {len(v)} qualités"):
+            continue
+        base = murl.split("/master.m3u8")[0] + "/"
+        times = []
+        for x, n in ((v[0], "hi"), (v[-1], "lo")):
+            times.append(burned(base, http("GET", base + x["uri"]), f"{n}{sub}-", f"{what}, qualité {x['resolution']}"))
+        report.setdefault("burned", []).append({"what": what, "times": times})
 
 
 def probe(path: Path) -> dict:
@@ -280,8 +438,16 @@ def probe(path: Path) -> dict:
     return json.loads(r.stdout or "{}")
 
 
-def switch(base, from_segs, to_segs, k, tolerance=0.15):
-    """Segment k d'une qualité puis k+1 d'une autre (un changement de qualité) : la suite commence où le premier finit."""
+def first_pts(pr, kind):
+    i = next((x["index"] for x in pr.get("streams", []) if x.get("codec_type") == kind), None)
+    ts = [float(p["pts_time"]) for p in pr.get("packets") or [] if p.get("stream_index") == i and p.get("pts_time") not in (None, "N/A")]
+    return min(ts) if ts else None
+
+
+def switch(base, from_segs, to_segs, k, tolerance=0.15, tag="", same_cut=True):
+    """Segment k d'une qualité puis k+1 d'une autre (un changement de qualité) : la suite commence où le premier finit. Puis
+    le segment k+1 de l'ancienne qualité : image et son aux mêmes horodatages dans les deux (sinon les sous-titres, placés
+    par le lecteur sur le temps de la vidéo, et le son se décaleraient après un changement)."""
     PROBE.mkdir(exist_ok=True)
     a, b = PROBE / f"a{k}.ts", PROBE / f"b{k + 1}.ts"
     a.write_bytes(http("GET", base + from_segs[k], raw=True, timeout=300))
@@ -314,11 +480,19 @@ def switch(base, from_segs, to_segs, k, tolerance=0.15):
     sa, sb = audio_span(pa), audio_span(pb)
     gap = None if not (sa and sb) else sb[0] - sa[1]
     report.setdefault("switches", []).append({"k": k, "end_a": round(end_a, 3), "start_b": round(start_b, 3), "audio_a": aa, "audio_b": ab})
-    check(abs(start_b - end_a) <= tolerance, f"changement de qualité au segment {k + 1} : fin {end_a:.3f} s, suite à {start_b:.3f} s")
-    check(bool(va) and key, f"segment {k + 1} de la nouvelle qualité : commence par une image clé")
-    check(aa == ab and bool(aa), f"segment {k + 1} : même audio des deux côtés {aa}")
+    check(abs(start_b - end_a) <= tolerance, f"{tag}changement de qualité au segment {k + 1} : fin {end_a:.3f} s, suite à {start_b:.3f} s")
+    check(bool(va) and key, f"{tag}segment {k + 1} de la nouvelle qualité : commence par une image clé")
+    check(aa == ab and bool(aa), f"{tag}segment {k + 1} : même audio des deux côtés {aa}")
+    if same_cut:
+        c = PROBE / f"c{k + 1}.ts"
+        c.write_bytes(http("GET", base + from_segs[k + 1], raw=True, timeout=300))
+        pc = probe(c)
+        dv = None if first_pts(pb, "video") is None or first_pts(pc, "video") is None else abs(first_pts(pb, "video") - first_pts(pc, "video"))
+        da = None if first_pts(pb, "audio") is None or first_pts(pc, "audio") is None else abs(first_pts(pb, "audio") - first_pts(pc, "audio"))
+        check(dv is not None and dv <= 0.01 and da is not None and da <= 0.03,
+              f"{tag}segment {k + 1} dans les deux qualités : mêmes horodatages (image {dv if dv is None else round(dv * 1000)} ms, son {da if da is None else round(da * 1000)} ms d'écart)")
     check(gap is not None and gap <= 0.05,
-          f"segment {k + 1} : son continu au changement de qualité (écart {gap if gap is None else round(gap * 1000)} ms : négatif = chevauchement)")
+          f"{tag}segment {k + 1} : son continu au changement de qualité (écart {gap if gap is None else round(gap * 1000)} ms : négatif = chevauchement)")
 
 
 # ------------------------------------------------------------------ lecture dans un vrai navigateur
@@ -428,6 +602,8 @@ def browser_run(item, label: str, profile=None, length=130, shaped=False):
         res["max_hole"] = round(max((x.get("hole") or 0 for x in samples), default=0), 2)
         frozen = [x["s"] for a, x in zip(samples, samples[1:]) if x["frames"] <= a["frames"] and abs(x["t"] - a["t"]) > 0.5]
         res["frozen_picture"] = frozen[:5]
+        mute = [x["s"] for a, x in zip(samples, samples[1:]) if x["audio"] <= a["audio"] and abs(x["t"] - a["t"]) > 0.5]
+        res["silent"] = mute[:5]
         # sous-titres : la ligne affichée est celle du moment (« Subtitle line N » de N*5-5 à N*5-1 s) ; on ignore les
         # instants à moins d'une demi-seconde d'un changement de ligne (relevé toutes les secondes)
         subs = [x for x in samples if x.get("sub")]
@@ -446,7 +622,7 @@ def browser_run(item, label: str, profile=None, length=130, shaped=False):
 def subtitles_on():
     """Sous-titres toujours affichés pour le compte de test (langue anglaise : la piste SRT de la vidéo)."""
     cfg = http("GET", f"/Users/{USER_ID}").get("Configuration") or {}
-    cfg.update(SubtitleMode="Always", SubtitleLanguagePreference="eng")
+    cfg.update(SubtitleMode="Always", SubtitleLanguagePreference="eng", AudioLanguagePreference="eng", PlayDefaultAudioTrack=False)
     http("POST", f"/Users/{USER_ID}/Configuration", cfg)
 
 
@@ -467,6 +643,15 @@ def browser_checks(item):
     yoyo_server = browser_run(item, "yoyo-serveur", YOYO, 110, shaped=True)
     yoyo_server["server"] = last_session()
     configure(ServerControl=False)
+    # formats : son AC3 5.1 ré-encodé en AAC dans chaque qualité, sous-titres SRT du fichier (baisse du réseau)
+    configure(Enabled=True, Scope="All", PreferAdaptive=True, MaxRungs=4, DebugOverlay="Off")
+    fmt = browser_run(ITEMS["formats"], "formats")
+    report["formats_browser"] = {k: v for k, v in fmt.items() if k != "samples"}
+    fs = fmt.get("subtitles") or {}
+    check(fs.get("shown", 0) >= 20 and fs.get("wrong_count", 1) == 0, f"formats (AC3 ré-encodé, SRT du fichier) : sous-titres synchrones ({fs})")
+    check(fmt["playbackinfo"] == 0 and not fmt["video_errors"], f"formats : aucun redémarrage ni erreur ({fmt['playbackinfo']}, {fmt['video_errors']})")
+    check(len([x for x in fmt["variants"][1:] if x[1] != (fmt["variants"][0][1] if fmt["variants"] else None)]) >= 1,
+          f"formats : le lecteur a changé de qualité ({fmt['variants']})")
     report["yoyo"] = {"player": {k: v for k, v in yoyo_player.items() if k != "samples"}, "server": {k: v for k, v in yoyo_server.items() if k != "samples"}}
     report["browser"] = {"with": {k: v for k, v in on.items() if k != "samples"}, "without": {k: v for k, v in off.items() if k != "samples"}}
     (OUT / "browser.json").write_text(json.dumps({"with": on, "without": off, "yoyo_player": yoyo_player, "yoyo_server": yoyo_server}, indent=1), encoding="utf-8")
@@ -499,9 +684,10 @@ def browser_checks(item):
         check(len(free) >= 2 and med(free) >= 8000, f"mesure du serveur ({name}) : réseau libre, mesure médiane {med(free)} kb/s")
         skipped = max((x[4] or 0 for x in run_.get("server_trace") or []), default=0)
         check(skipped == 0, f"flux sans rupture ({name}) : aucun segment sauté par le lecteur ({skipped})")
-    for run_ in (on, yoyo_player, yoyo_server):
+    for run_ in (on, yoyo_player, yoyo_server, fmt):
         check(run_["max_hole"] <= 0.1, f"flux sans rupture ({run_['label']}) : aucun trou dans la vidéo chargée devant la lecture ({run_['max_hole']} s)")
         check(not run_["frozen_picture"], f"flux sans rupture ({run_['label']}) : l'image avance avec la lecture ({run_['frozen_picture']})")
+        check(not run_["silent"], f"flux sans rupture ({run_['label']}) : le son est décodé tant que la lecture avance ({run_['silent']})")
     # première qualité demandée = celle de départ ; une demande ensuite d'une autre playlist = un changement de qualité
     start = on["variants"][0][1] if on["variants"] else None
     changed = [x for x in on["variants"][1:] if x[1] != start]
@@ -551,7 +737,7 @@ def write_report():
         for who in ("player", "server"):
             tr_ = yo[who].get("server_trace") or []
             L.append(f"- Mesure du serveur pendant la lecture ({'le lecteur décide' if who == 'player' else 'le serveur pilote'}) : "
-                     + " ".join(f"{t}s:{(r or 0) // 1000}Mb/s,{lead}s,q{q}" for t, r, lead, q in tr_[::2]))
+                     + " ".join(f"{t}s:{(r or 0) // 1000}Mb/s,{lead}s,q{q}" for t, r, lead, q, *_ in tr_[::2]))
     L += ["", "### " + ("Aucun problème détecté" if not problems else f"{len(problems)} problème(s)")] + [f"- {p}" for p in problems]
     (OUT / "report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     print("\n".join(L))
@@ -562,6 +748,7 @@ def run():
     try:
         item = setup()
         api_checks(item)
+        formats_checks(ITEMS["formats"])
         if os.environ.get("ABR_BROWSER"):
             browser_checks(item)
     except Exception as e:   # le rapport dit où le test s'est arrêté
