@@ -63,7 +63,7 @@ await test('surcouche : qualité en cours, débit reçu, qualités proposées, t
     assert.match(text, /Images perdues : 3 \/ 2410/);
     assert.match(text, /Mesure du serveur : le lien freine : 9,10 Mb\/s · avance du lecteur 14,2 s/);
     assert.match(text, /Encodage : 1,20 s d'attente par segment de 3,0 s/);
-    assert.match(text, /Réglages appliqués : marge 1,32 · écart 7,5 s · 2 segments · démarrage d'un encodage 1,4 s/);
+    assert.match(text, /Réglages appliqués : marge 1,32 · délai 7,5 s · 2 segments · démarrage d'un encodage 1,4 s/);
     assert.ok(calls.some((u) => u.includes('playSessionId=' + S)), 'la lecture demandée au serveur est celle du lecteur');
     assert.equal(p.querySelector('b'), null, 'rien n\'est inséré comme du HTML');
 });

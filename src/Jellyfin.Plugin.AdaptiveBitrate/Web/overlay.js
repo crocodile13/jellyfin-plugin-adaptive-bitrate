@@ -148,7 +148,7 @@
             }
             if (m.pilotable === false) { line(body, tr('Décisions du serveur'), tr('segments fMP4 : le serveur mesure sans piloter')); }
             if (typeof m.margin === 'number') {
-                line(body, tr('Réglages appliqués'), trf('marge {0} · écart {1} s · {2} segments', num(m.margin, 2), num(m.minChange, 1), m.minSamples)
+                line(body, tr('Réglages appliqués'), trf('marge {0} · délai {1} s · {2} segments', num(m.margin, 2), num(m.minChange, 1), m.minSamples)
                     + (typeof m.startup === 'number' ? ' · ' + trf('démarrage d\'un encodage {0} s', num(m.startup, 1)) : ''));
             }
             if (m.held || m.anticipated) { line(body, tr('Décisions du serveur'), trf('{0} remontées retenues, {1} descentes anticipées', m.held, m.anticipated)); }
