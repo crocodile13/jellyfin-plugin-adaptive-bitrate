@@ -142,12 +142,24 @@ public sealed class Governor
     /// du lecteur (traitement, tampon ; relevé au banc : environ 3 s par segment sur un réseau libre), elle ne donne qu'un
     /// minimum (<see cref="Floor"/>).
     /// </remarks>
-    public double? Rate => _slowNow && _rates.Count > 0 ? Recent.Count / Recent.Sum(r => 1 / r) : null;   // moyenne harmonique : prudente
+    public double? Rate => _slowNow && _rates.Count > 0 ? Harmonic(_rates.Skip(Math.Max(0, _rates.Count - Window))) : null;
 
     /// <summary>Débit minimal prouvé par les dernières livraisons (bits/s ; le lien va au moins aussi vite), ou null.</summary>
     public double? Floor => _floor.Count > 0 ? _floor.Max() : null;
 
-    private List<double> Recent => _rates.Skip(Math.Max(0, _rates.Count - Window)).ToList();
+    // moyenne harmonique : prudente (la livraison la plus lente pèse le plus)
+    private static double Harmonic(IEnumerable<double> rates)
+    {
+        int n = 0;
+        double inv = 0;
+        foreach (var r in rates)
+        {
+            n++;
+            inv += 1 / r;
+        }
+
+        return n / inv;
+    }
 
     /// <summary>
     /// Temps de démarrage d'un encodage sur ce serveur (secondes, lissé sur les changements de qualité de toutes les
@@ -281,7 +293,7 @@ public sealed class Governor
         }
 
         int cur = Current;
-        bool measured = Recent.Count >= Math.Min(MinSamplesFor(o), Window) && _rates.Count >= MinSamplesFor(o) && Rate is double;
+        bool measured = _rates.Count >= MinSamplesFor(o) && Rate is double;
         double rate = Rate ?? 0;
         double margin = MarginFor(o), minChange = MinChangeFor(o);
 

@@ -196,10 +196,6 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
         }
     }
 
-    /// <summary>
-    /// Playlist maîtresse d'une marche, produite par l'action de Jellyfin. Jellyfin construit l'adresse de la qualité à
-    /// partir de la requête HTTP (pas des paramètres de l'action) : la requête est remplacée le temps de l'appel.
-    /// </summary>
     /// <summary>Paramètres d'une marche : débit, taille, vidéo jamais copiée.</summary>
     private static Dictionary<string, object?> Overrides(Rung rung) => new(StringComparer.OrdinalIgnoreCase)
     {
@@ -225,6 +221,10 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
         return QueryString.Create(q.SelectMany(kv => kv.Value.Select(v => new KeyValuePair<string, string?>(kv.Key, v))));
     }
 
+    /// <summary>
+    /// Playlist maîtresse d'une marche, produite par l'action de Jellyfin. Jellyfin construit l'adresse de la qualité à
+    /// partir de la requête HTTP (pas des paramètres de l'action) : la requête est remplacée le temps de l'appel.
+    /// </summary>
     private static async Task<string?> RungPlaylist(ActionExecutingContext context, MethodInfo method, Dictionary<string, object?> overrides)
     {
         var request = context.HttpContext.Request;
