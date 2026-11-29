@@ -364,12 +364,21 @@ def timeline(base, pa: str, pb: str, k: int, what: str):
     # segment de l'autre qualité qui contient ces horodatages (coupes différentes : copie aux images clés du fichier)
     lo, hi = min(ia), max(ia)
     ib, seen = {}, []
-    for j in range(max(0, k - 3), min(len(sb), k + 4)):
+    # l'autre qualité n'a pas forcément la même durée de segment (relevé : 6 s en copie, 3 s transcodé) : le segment
+    # qui couvre ces instants se trouve par le temps, pas par le numéro
+    def fetch(j):
         fb.write_bytes(http("GET", base + sb[j], raw=True, timeout=300))
         got = frames(fb)
         seen.append((j, len(got), round(min(got), 2) if got else None, round(max(got), 2) if got else None))
-        if got and min(got) <= hi and max(got) >= lo:
-            ib.update(got)
+        return got
+    probe_ = fetch(min(k, len(sb) - 1))
+    if probe_:
+        dur = max(probe_) - min(probe_) + 1 / 24
+        j0 = min(k, len(sb) - 1) + int((lo - min(probe_)) // dur)
+        for j in range(max(0, j0 - 1), min(len(sb), j0 + int((hi - lo) // dur) + 3)):
+            got = fetch(j)
+            if got and min(got) <= hi and max(got) >= lo:
+                ib.update(got)
     report.setdefault("timeline", []).append({"what": what, "a": (k, len(ia), lo, hi), "b": seen})
     times = sorted(ib)
     nearest = lambda t: min(times, key=lambda u: abs(u - t)) if times else None
@@ -661,11 +670,10 @@ def browser_run(item, label: str, profile=None, length=130, shaped=False):
         res["max_hole"] = round(max((x.get("hole") or 0 for x in samples), default=0), 2)
         frozen = [x["s"] for a, x in zip(samples, samples[1:]) if x["frames"] <= a["frames"] and abs(x["t"] - a["t"]) > 0.5]
         res["frozen_picture"] = frozen[:5]
-        # son arrêté : le son décodé (Chrome le compte par segment entier, d'où des paliers de quelques secondes) doit
-        # toujours couvrir le temps de lecture ; débit du son estimé sur toute la lecture
-        last = samples[-1] if samples else None
-        bps = last["audio"] / last["t"] if last and last["t"] > 10 else None
-        mute = [x["s"] for x in samples if bps and x["t"] > 5 and x["audio"] / bps < x["t"] - 1.5]
+        # son coupé : l'image avance normalement plus de 4 s sans aucun son décodé de plus (Chrome compte le son décodé par
+        # segment entier, d'où des paliers de quelques secondes ; pendant une coupure, image et son attendent ensemble)
+        mute = [x["s"] for i, a in enumerate(samples) for x in samples[i + 1:]
+                if 4 <= x["s"] - a["s"] <= 6 and x["t"] - a["t"] >= 0.9 * (x["s"] - a["s"]) and x["audio"] <= a["audio"]]
         res["silent"] = mute[:5]
         # sous-titres : la ligne affichée est celle du moment (« Subtitle line N » de N*5-5 à N*5-1 s) ; on ignore les
         # instants à moins d'une demi-seconde d'un changement de ligne (relevé toutes les secondes)
