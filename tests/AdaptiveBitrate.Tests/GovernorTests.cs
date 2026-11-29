@@ -21,7 +21,7 @@ public class GovernorTests
     private static double Step(Governor g, int requested, ref int seg, double t, double mbps, GovernorOptions o, out Decision d)
     {
         d = g.Decide(requested, seg, 4, t, o);
-        g.Sending(seg, Bytes(d.Rung), t, 0);
+        g.Sending(seg, Bytes(d.Rung), t, t, 0);
         seg++;
         return t + (Bytes(d.Rung) * 8 / (mbps * 1e6));
     }
@@ -54,19 +54,19 @@ public class GovernorTests
         Assert.True(g.Lead > 8);
         // tampon plein : une demande toutes les 4 s ; ces attentes ne disent rien du réseau
         int samples = g.Samples;
-        g.Sending(seg, Bytes(4), t, 1.2);                                           // 1,2 s d'attente de l'encodeur
-        for (int i = 0; i < 3; i++) { t += 4; seg++; g.Decide(4, seg, 4, t, off); g.Sending(seg, Bytes(4), t, 1.2); }
+        g.Sending(seg, Bytes(4), t, t, 1.2);                                           // 1,2 s d'attente de l'encodeur
+        for (int i = 0; i < 3; i++) { t += 4; seg++; g.Decide(4, seg, 4, t, off); g.Sending(seg, Bytes(4), t, t, 1.2); }
         Assert.Equal(samples, g.Samples);
-        Assert.Equal(3, g.Paced);
+        Assert.Equal(3, g.Bounds);
         Assert.InRange(g.Rate!.Value, 1.59e6, 1.61e6);
         Assert.InRange(g.EncoderLoad!.Value, 0.29, 0.31);                           // 1,2 s par segment de 4 s
         // longue pause de la lecture : pas une mesure non plus
         g.Decide(4, seg + 1, 4, t + 120, off);
         Assert.Equal(samples, g.Samples);
         // un segment sauté : un trou dans le flux
-        Assert.Equal(0, g.Skipped);
+        Assert.Equal(0, g.Jumps);
         g.Decide(4, seg + 5, 4, t + 121, off);
-        Assert.Equal(1, g.Skipped);
+        Assert.Equal(1, g.Jumps);
     }
 
     [Fact]
@@ -80,12 +80,67 @@ public class GovernorTests
         g.Decide(2, seg, 4, t, off);
         Assert.InRange(g.Rate!.Value, 49e6, 51e6);
         // le lecteur n'avance plus qu'au rythme de la vidéo (tampon plein, ou réseau tout juste suffisant) : borne basse
-        for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, 0); t += 4; g.Decide(2, seg, 4, t, off); }
+        for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, t, 0); t += 4; g.Decide(2, seg, 4, t, off); }
         Assert.InRange(g.Rate!.Value, 49e6, 51e6);
         Assert.Equal(new[] { "borne", "borne", "borne" }, g.Deliveries.TakeLast(3).Select(x => x.Kind));
         // réseau à 1,6 Mb/s, avance du lecteur faible : chaque segment met 6,25 s, l'estimation tombe
-        for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, 0); t += Bytes(2) * 8 / 1.6e6; g.Decide(2, seg, 4, t, off); }
+        for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, t, 0); t += Bytes(2) * 8 / 1.6e6; g.Decide(2, seg, 4, t, off); }
         Assert.InRange(g.Rate!.Value, 1.55e6, 1.65e6);
+    }
+
+    [Fact]
+    public void ACopiedRungIsNeverSwappedWithATranscodedOne()
+    {
+        // vidéo copiée en tête : ses segments sont coupés aux images clés de la source, pas aux mêmes instants
+        var g = new Governor(Ladder, new[] { true, false, false, false, false });
+        g.Decide(0, 0, 4, 0, On);
+        Assert.Equal(new Decision(2, Verdict.AsRequested), g.Decide(2, 1, 4, 4, On));   // le lecteur descend
+        // il veut remonter tout de suite vers la copie : le serveur ne peut pas lui servir une marche transcodée à la place
+        Assert.Equal(new Decision(0, Verdict.AsRequested), g.Decide(0, 2, 4, 5, On));
+        Assert.Equal(0, g.Held);
+        // entre marches transcodées, la retenue s'applique
+        var h = new Governor(Ladder, new[] { true, false, false, false, false });
+        h.Decide(3, 0, 4, 0, On);
+        Assert.Equal(new Decision(3, Verdict.Held), h.Decide(1, 1, 4, 4, On));
+    }
+
+    [Fact]
+    public void AVerySlowDeliveryIsAMeasureWhenTheLinkHeldTheWriteAndAnInitSegmentIsIgnored()
+    {
+        var off = new GovernorOptions();
+        var g = new Governor(Ladder);
+        g.Decide(0, 0, 4, 0, off);
+        // réseau effondré : 4 Mo en 80 s, l'écriture a duré presque tout ce temps (le système n'avalait plus)
+        g.Sending(0, Bytes(0), 0, 78, 0);
+        g.Decide(0, 1, 4, 80, off);
+        Assert.True(g.Rate is double, string.Join(";", g.Deliveries) + " samples " + g.Samples);
+        Assert.InRange(g.Rate!.Value, 0.39e6, 0.42e6);
+        Assert.Equal("mesure", g.Deliveries.Last().Kind);
+        // la même durée, écriture immédiate : lecture en pause, écartée
+        g.Sending(1, Bytes(0), 80, 80, 0);
+        g.Decide(0, 2, 4, 160, off);
+        Assert.Equal("pause", g.Deliveries.Last().Kind);
+        // en-tête d'initialisation fMP4 (segment -1) : ni mesure ni vidéo
+        int n = g.Deliveries.Count;
+        g.Sending(-1, 1000, 160, 160, 0);
+        g.Decide(0, 3, 4, 160.01, off);
+        Assert.Equal(n, g.Deliveries.Count);
+    }
+
+    [Fact]
+    public void ADeliveryAsLongAsTheSegmentLowersTheEstimateWhenThePlayersLeadFalls()
+    {
+        var off = new GovernorOptions();
+        var g = new Governor(Ladder);
+        int seg = 0;
+        double t = 0;
+        for (int i = 0; i < 6; i++) { t = Step(g, 2, ref seg, t, 50, off, out _); }           // 50 Mb/s, l'avance grandit
+        g.Decide(2, seg, 4, t, off);
+        Assert.InRange(g.Rate!.Value, 49e6, 51e6);
+        // le lien tombe à 0,9 × le débit de la marche : chaque segment met 4,4 s, l'avance fond de 0,4 s par segment
+        double slow = Ladder[2] * 0.9;
+        for (int i = 0; i < 8; i++) { g.Sending(seg, Bytes(2), t, t, 0); t += Bytes(2) * 8 / slow; g.Decide(2, ++seg, 4, t, off); }
+        Assert.True(g.Rate < 3e6, $"rate {g.Rate}");
     }
 
     [Fact]
@@ -105,13 +160,13 @@ public class GovernorTests
         double t = 0;
         for (int i = 0; i < 4; i++) { t = Step(g, 3, ref seg, t, 30, On, out _); }        // départ à 1,5 Mb/s, réseau à 30
         Assert.Equal(new Decision(3, Verdict.Held), g.Decide(0, seg, 4, t, On));       // trop tôt après la descente
-        g.Sending(seg++, Bytes(3), t, 0);
+        g.Sending(seg++, Bytes(3), t, t, 0);
         // tampon plein : une demande toutes les 4 s ; le lecteur voudrait la meilleure qualité
         var seen = new System.Collections.Generic.List<(double T, Decision D)>();
         for (t += 4; t < 80; t += 4)
         {
             var d = g.Decide(0, seg, 4, t, On);
-            g.Sending(seg++, Bytes(d.Rung), t, 0);
+            g.Sending(seg++, Bytes(d.Rung), t, t, 0);
             seen.Add((t, d));
         }
 
@@ -176,7 +231,7 @@ public class GovernorTests
     public void OutOfRangeSettingsAreBounded()
     {
         var s = new GovernorOptions { HoldAfterDownSeconds = -5, MinChangeSeconds = double.NaN, Margin = 0.2, MinSamples = 99 }.Sanitized();
-        Assert.Equal((0.0, 0.0, 1.0, 10), (s.HoldAfterDownSeconds, s.MinChangeSeconds, s.Margin, s.MinSamples));
+        Assert.Equal((0.0, 0.0, 1.0, Governor.Spread), (s.HoldAfterDownSeconds, s.MinChangeSeconds, s.Margin, s.MinSamples));
         Assert.Equal(0.0, new GovernorOptions { Margin = double.NaN }.Sanitized().Margin);    // 0 = automatique
     }
 
@@ -189,7 +244,7 @@ public class GovernorTests
         g.Decide(0, seg, 3, t, off);
         foreach (var d in took)
         {
-            g.Sending(seg, 1_000_000, t, 0);
+            g.Sending(seg, 1_000_000, t, t, 0);
             t += d;
             g.Decide(0, ++seg, 3, t, off);
         }

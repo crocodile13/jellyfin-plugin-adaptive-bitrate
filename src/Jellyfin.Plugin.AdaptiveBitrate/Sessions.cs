@@ -22,6 +22,9 @@ public sealed class RungParams
         => Equals(Norm(Values.GetValueOrDefault("videoBitRate")), Norm(args.TryGetValue("videoBitRate", out var b) ? b : null))
            && (Values.GetValueOrDefault("allowVideoStreamCopy") as bool? ?? true) == (args.TryGetValue("allowVideoStreamCopy", out var c) ? c as bool? ?? true : true);
 
+    /// <summary>La vidéo peut y être copiée (copie non interdite) : segments coupés aux images clés de la source.</summary>
+    public bool MayCopy => Values.GetValueOrDefault("allowVideoStreamCopy") is not false;
+
     private static long? Norm(object? v) => v switch { int i => i, long l => l, _ => null };
 }
 
@@ -31,7 +34,8 @@ public sealed class Session
     public Session(IReadOnlyList<RungParams> rungs)
     {
         Rungs = rungs;
-        Governor = new Governor(rungs.Select(r => (int)Math.Min(int.MaxValue, r.Bandwidth)).ToList());
+        // vidéo copiée possible : segments coupés aux images clés de la source, jamais échangés avec une marche transcodée
+        Governor = new Governor(rungs.Select(r => (int)Math.Min(int.MaxValue, r.Bandwidth)).ToList(), rungs.Select(r => r.MayCopy).ToList());
     }
 
     /// <summary>Qualités, de la plus haute à la plus basse.</summary>

@@ -21,8 +21,7 @@ public sealed class GovernorOptions
 
     /// <summary>
     /// Descendre d'avance quand le débit mesuré ne suffit plus, avant que le tampon du lecteur ne se vide. Coupé par défaut :
-    /// sur le banc (lien bridé à 1,6 Mb/s), la mesure du serveur réagit après le lecteur et surestime le débit quand les
-    /// segments sont petits (tampons du système) ; elle ne s'est jamais déclenchée.
+    /// la mesure du serveur se lit à la demande du segment suivant, donc après le lecteur ; pas encore de gain mesuré.
     /// </summary>
     public bool AnticipateDown { get; set; }
 
@@ -44,7 +43,7 @@ public sealed class GovernorOptions
         MinChangeSeconds = Finite(MinChangeSeconds, 0, 0, 300),
         AnticipateDown = AnticipateDown,
         Margin = Margin <= 0 || !double.IsFinite(Margin) ? 0 : Math.Clamp(Margin, 1.0, 3.0),
-        MinSamples = Math.Clamp(MinSamples, 0, 10),
+        MinSamples = Math.Clamp(MinSamples, 0, Governor.Spread),
     };
 
     private static double Finite(double v, double d, double lo, double hi) => double.IsFinite(v) ? Math.Clamp(v, lo, hi) : d;
@@ -92,7 +91,8 @@ public sealed record Decision(int Rung, Verdict Verdict);
 public sealed class Governor
 {
     private const int Window = 3;   // segments du débit lissé
-    private const int Spread = 6;   // segments de la variabilité (marge automatique)
+    /// <summary>Mesures gardées (variabilité de la marge automatique ; plafond des segments mesurés avant de décider).</summary>
+    public const int Spread = 6;
 
     private static readonly object StartupLock = new();
     private static double _startup = double.NaN;
@@ -102,7 +102,8 @@ public sealed class Governor
     private readonly Queue<double> _rates = new();
     private double _segment = 3;
     private long _sentBytes;
-    private double _sentStart = double.NaN, _sentSeconds, _sentLead;
+    private double _sentStart = double.NaN, _sentEnd = double.NaN, _sentSeconds, _sentLead;
+    private readonly Queue<double> _leads = new();   // avance du lecteur à ses dernières demandes
     private int _sentSegment = -10;
     private readonly Queue<double> _waits = new();
     private readonly Queue<Delivery> _raw = new();
@@ -112,11 +113,22 @@ public sealed class Governor
     private bool _holding;
 
     /// <param name="bandwidth">Débit annoncé de chaque marche (bits/s), de la plus haute à la plus basse.</param>
-    public Governor(IReadOnlyList<int> bandwidth)
+    /// <param name="apart">
+    /// Marches dont les segments ne sont pas coupés aux mêmes instants que les autres (vidéo copiée : coupée aux images clés
+    /// de la source) : jamais servies à la place d'une autre, ni remplacées (un segment n de l'une ne couvre pas le même
+    /// passage que le segment n de l'autre : trou ou chevauchement). Null : aucune.
+    /// </param>
+    public Governor(IReadOnlyList<int> bandwidth, IReadOnlyList<bool>? apart = null)
     {
         _bandwidth = bandwidth;
+        _apart = apart ?? new bool[bandwidth.Count];
         Current = 0;
     }
+
+    private readonly IReadOnlyList<bool> _apart;
+
+    // une marche peut être servie pour une demande d'une autre : mêmes coupes de segments
+    private bool Swappable(int a, int b) => a == b || !((a < _apart.Count && _apart[a]) || (b < _apart.Count && _apart[b]));
 
     /// <summary>Marche servie en dernier.</summary>
     public int Current { get; private set; }
@@ -210,11 +222,11 @@ public sealed class Governor
     /// <summary>Segments mesurés.</summary>
     public int Samples => _rates.Count;
 
-    /// <summary>Demandes écartées de la mesure (le lecteur attendait, son tampon plein).</summary>
-    public int Paced { get; private set; }
+    /// <summary>Livraisons à peu près aussi longues que la vidéo du segment : bornes basses (le lecteur attendait peut-être).</summary>
+    public int Bounds { get; private set; }
 
-    /// <summary>Segments sautés en avant (le flux a un trou : jamais attendu sans recherche dans la vidéo).</summary>
-    public int Skipped { get; private set; }
+    /// <summary>Sauts en avant dans les demandes (recherche dans la vidéo, ou segment manquant : un trou dans le flux).</summary>
+    public int Jumps { get; private set; }
 
     /// <summary>
     /// Attente moyenne de l'encodeur par seconde de vidéo sur les derniers segments (0 = segments prêts ; 1 = l'encodage
@@ -280,8 +292,12 @@ public sealed class Governor
                 fit++;
             }
 
-            Anticipated++;
-            return Serve(Math.Max(fit, requested), Verdict.Anticipated, now);
+            int target = Math.Max(fit, requested);
+            if (Swappable(target, requested))
+            {
+                Anticipated++;
+                return Serve(target, Verdict.Anticipated, now);
+            }
         }
 
         // le lecteur (ou le serveur) voudrait remonter : d'une marche à la fois, et seulement quand c'est sûr
@@ -290,6 +306,11 @@ public sealed class Governor
             bool early = now - _lastDown < o.HoldAfterDownSeconds || now - _lastChange < minChange;
             int next = cur - 1;
             bool fits = !measured || rate >= _bandwidth[next] * margin;
+            if (!Swappable(early || !fits ? cur : next, requested))
+            {
+                return Serve(requested, Verdict.AsRequested, now);   // vidéo copiée d'un côté : la demande du lecteur
+            }
+
             if (early || !fits)
             {
                 if (!_holding)
@@ -308,22 +329,30 @@ public sealed class Governor
     }
 
     /// <summary>
-    /// Le segment <paramref name="segment"/> part : <paramref name="bytes"/> octets, envoi commencé à <paramref name="start"/>
-    /// (même horloge que <see cref="Decide"/>), après <paramref name="waited"/> secondes d'attente de l'encodeur. Sa durée
-    /// de livraison se lit à la demande du segment suivant.
+    /// Le segment <paramref name="segment"/> est parti : <paramref name="bytes"/> octets, envoi de <paramref name="start"/> à
+    /// <paramref name="end"/> (même horloge que <see cref="Decide"/> ; la fin est celle de l'écriture dans le système, pas de
+    /// la réception), après <paramref name="waited"/> secondes d'attente de l'encodeur. Sa durée de livraison se lit à la
+    /// demande du segment suivant. Segment négatif (en-tête d'initialisation fMP4) : ni vidéo ni mesure.
     /// </summary>
-    public void Sending(int segment, long bytes, double start, double waited)
+    public void Sending(int segment, long bytes, double start, double end, double waited)
     {
-        if (bytes <= 0 || !double.IsFinite(start))
+        if (bytes <= 0 || !double.IsFinite(start) || segment < 0)
         {
             return;
         }
+
+        _sentEnd = double.IsFinite(end) && end >= start ? end : start;
 
         _sentBytes = bytes;
         _sentStart = start;
         _sentSegment = segment;
         _sentSeconds = _segment;
         _sentLead = segment == _lastSegment ? Lead ?? 0 : 0;
+        _leads.Enqueue(_sentLead);
+        while (_leads.Count > 4)
+        {
+            _leads.Dequeue();
+        }
         if (waited >= 0 && double.IsFinite(waited) && _segment > 0)
         {
             _waits.Enqueue(waited / _segment);
@@ -334,26 +363,26 @@ public sealed class Governor
         }
     }
 
-    // la demande du segment suivant clôt la livraison du précédent. Livraison nettement plus courte que la vidéo du
-    // segment : le lecteur télécharge d'affilée, mesure juste. Nettement plus longue : réseau lent (le lecteur n'attend
-    // jamais plus d'un segment de lui-même), mesure juste ; démesurée : lecture en pause, écartée. À peu près la durée du
-    // segment : réseau tout juste suffisant, ou lecteur qui attend que son tampon se vide (jellyfin-web garde parfois à
-    // peine 6 s d'avance : l'avance ne les distingue pas) ; le débit vaut au moins cela : borne basse, qui ne fait que
-    // relever l'estimation.
+    // la demande du segment suivant clôt la livraison du précédent. Mesure juste : livraison nettement plus courte que la
+    // vidéo du segment (le lecteur télécharge d'affilée), ou nettement plus longue (réseau lent : le lecteur n'attend
+    // jamais plus d'un segment de lui-même), ou écriture longue (le lien freinait), ou avance du lecteur qui fond. Démesurée
+    // sans aucun de ces signes : lecture en pause, écartée. À peu près la durée du segment, avance stable : réseau tout
+    // juste suffisant, ou lecteur qui attend que son tampon se vide (indiscernables) ; le débit vaut au moins cela : borne
+    // basse, qui ne fait que relever l'estimation.
     private void Measure(int segment, double now)
     {
         if (double.IsNaN(_sentStart) || segment != _sentSegment + 1)
         {
             if (segment > _lastSegment + 1 && _lastSegment >= 0 && !double.IsNaN(_lastRequest))
             {
-                Skipped++;
+                Jumps++;
             }
 
             _sentStart = double.NaN;
             return;
         }
 
-        double took = now - _sentStart;
+        double took = now - _sentStart, written = _sentEnd - _sentStart;
         _sentStart = double.NaN;
         if (took <= 0 || _sentSeconds <= 0)
         {
@@ -361,20 +390,24 @@ public sealed class Governor
         }
 
         double rate = _sentBytes * 8 / Math.Max(took, 0.005);
+        // l'écriture a duré une bonne part de la livraison : le système n'avalait plus, c'est le lien qui freine
+        bool linkBound = written >= 0.5 * took;
+        // l'avance du lecteur a fondu sur ses dernières demandes : il ne suit plus, ce n'est pas une attente de sa part
+        bool falling = _leads.Count >= 4 && _sentLead < _leads.Peek() - (0.25 * _sentSeconds);
         string kind;
-        if (took > (4 * _sentSeconds) + 10)
-        {
-            kind = "pause";
-        }
-        else if (took < 0.8 * _sentSeconds || took > 1.25 * _sentSeconds)
+        if (linkBound || took < 0.8 * _sentSeconds || (took > 1.25 * _sentSeconds && took <= (4 * _sentSeconds) + 10) || (falling && took <= (4 * _sentSeconds) + 10))
         {
             kind = "mesure";
             Add(rate);
         }
+        else if (took > (4 * _sentSeconds) + 10)
+        {
+            kind = "pause";
+        }
         else
         {
             kind = "borne";
-            Paced++;
+            Bounds++;
             if (Rate is not double r || rate > r)
             {
                 Add(rate);
@@ -434,6 +467,7 @@ public sealed class Governor
             if (jump)
             {
                 _rates.Clear();
+                _leads.Clear();
             }
         }
         else if (back is > 0 and <= 2)

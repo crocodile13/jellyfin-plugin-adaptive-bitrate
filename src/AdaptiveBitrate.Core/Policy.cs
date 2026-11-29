@@ -92,28 +92,29 @@ public static class Policy
 
     /// <summary>
     /// Place disque que demande le flux adaptatif d'une lecture dans le dossier des transcodages (octets). Avec la vidéo
-    /// copiée en tête, Jellyfin y écrit la vidéo d'origine : sans suppression des segments, tout reste jusqu'à la fin de la
-    /// lecture (et sans limitation, le remux file à toute vitesse) : la taille du fichier. Avec suppression : les segments
-    /// gardés (SegmentKeepSeconds) plus deux minutes d'avance, au débit du fichier.
+    /// copiée en tête, Jellyfin y écrit la vidéo d'origine. La suppression des segments n'efface que derrière la lecture ;
+    /// devant, seule la limitation de l'encodage (qui s'applique aussi à une copie : TranscodeManager.EnableThrottling)
+    /// retient ffmpeg. Les deux réglages : les segments gardés plus l'avance permise par la limitation, et une minute de
+    /// marge. Sinon le remux file jusqu'à la fin : la taille du fichier.
     /// </summary>
-    public static long DiskNeeded(long fileBytes, long fileBitrate, bool segmentDeletion, int keepSeconds)
+    public static long DiskNeeded(long fileBytes, long fileBitrate, bool segmentDeletion, int keepSeconds, bool throttling, int throttleSeconds)
     {
-        long window = fileBitrate / 8 * (Math.Max(0, keepSeconds) + 120);
-        if (segmentDeletion && window > 0)
+        long window = fileBitrate / 8 * (Math.Max(0, keepSeconds) + Math.Max(0, throttleSeconds) + 60);
+        if (segmentDeletion && throttling && window > 0)
         {
             return fileBytes > 0 ? Math.Min(fileBytes, window) : window;
         }
 
-        return fileBytes > 0 ? fileBytes : window;
+        return fileBytes > 0 ? fileBytes : fileBitrate / 8 * 3 * 3600;   // taille inconnue : un film de 3 h
     }
 
     /// <summary>
     /// Lectures simultanées en flux adaptatif que la place libre permet, pour un film de <paramref name="hours"/> heures à
     /// <paramref name="bitrate"/> bits/s (page : capacité).
     /// </summary>
-    public static long Capacity(long freeBytes, long bitrate, double hours, bool segmentDeletion, int keepSeconds)
+    public static long Capacity(long freeBytes, long bitrate, double hours, bool segmentDeletion, int keepSeconds, bool throttling, int throttleSeconds)
     {
-        long need = DiskNeeded((long)(bitrate / 8.0 * hours * 3600), bitrate, segmentDeletion, keepSeconds);
+        long need = DiskNeeded((long)(bitrate / 8.0 * hours * 3600), bitrate, segmentDeletion, keepSeconds, throttling, throttleSeconds);
         return freeBytes <= 0 || need <= 0 ? 0 : freeBytes * 3 / 4 / need;
     }
 

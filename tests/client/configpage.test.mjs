@@ -17,8 +17,8 @@ async function test(name, fn) {
 
 const CFG = { Enabled: true, Scope: 'Remote', MaxRungs: 4, Step: 0.6, MinBitrateKbps: 700, RungsAbove: 0, AboveCapKbps: 0, AdaptiveStream: 'Auto', DirectHeadroom: 2, ExcludedClients: '', Language: 'System' };
 const STATUS = { jellyfin: '12.4.0.0', tested: true, compatible: true, sessions: [
-    { title: 'Film <b>gras</b>', client: 'Jellyfin Web', offered: 5, down: 2, up: 1, steps: [{ kbps: 0 }, { kbps: 2880 }, { kbps: 1728 }, { kbps: 4800 }],
-      server: { rateKbps: 9100, held: 1, anticipated: 0, margin: 1.32, minChange: 7.5, minSamples: 2 } }], startup: 1.4,
+    { title: 'Film <b>gras</b>', client: 'Jellyfin Web', offered: 5, down: 2, up: 1, steps: [{ kbps: 8108 }, { kbps: 2880 }, { kbps: 1728 }, { kbps: 4800 }],
+      server: { rateKbps: 9100, held: 1, anticipated: 0, margin: 1.32, minChange: 7.5, minSamples: 2 } }], startup: 1.4, lastSkip: 'lecteur du réseau local',
     encoding: { hardware: 'none', throttling: true, throttleDelay: 180, segmentDeletion: false, segmentKeep: 720, transcodeFreeMb: 2600, diskRefusal: null, capacity: [{ mbps: 8, streams: 2 }, { mbps: 20, streams: 0 }] } };
 
 async function open(cfg, opts) {
@@ -53,10 +53,11 @@ await test('réglages lus, état et lectures récentes affichés (texte brut, ri
     const cells = [...d.querySelectorAll('#abrSessions td')].map((c) => c.textContent);
     assert.ok(cells.includes('Film <b>gras</b>'), 'titre affiché tel quel');
     assert.equal(d.querySelector('#abrSessions b'), null);
-    assert.ok(cells.includes('origine → 2880 → 1728 → 4800'));
+    assert.ok(cells.includes('8108 → 2880 → 1728 → 4800'));
     assert.ok(cells.includes('9100 kb/s, 1 remontées retenues, 0 descentes anticipées'));
     assert.ok(cells.includes('marge 1,32 · écart 7,5 s · 2 segments'), 'valeurs réellement appliquées (automatiques)');
     assert.match(d.getElementById('abrHealth').textContent, /Démarrage d'un encodage sur ce serveur : 1,4 s/);
+    assert.match(d.getElementById('abrHealth').textContent, /Dernière lecture sans échelle : lecteur du réseau local\./);
     assert.match(d.getElementById('abrHealth').textContent, /Dossier des transcodages : 2,6 Go libres/);
     assert.match(d.getElementById('abrHealth').textContent, /film de 2 h\) : 2 à 8 Mb\/s · 0 à 20 Mb\/s\./);
     assert.match(d.getElementById('abrHealth').textContent, /sans accélération matérielle .* · limitation de l'encodage après 180 s · segments gardés/);

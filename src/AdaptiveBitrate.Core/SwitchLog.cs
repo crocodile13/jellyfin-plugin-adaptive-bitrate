@@ -6,7 +6,7 @@ namespace AdaptiveBitrate.Core;
 
 /// <summary>Un changement de qualité vu par le serveur (le lecteur a demandé la playlist d'une autre marche).</summary>
 /// <param name="At">Instant (UTC).</param>
-/// <param name="VideoBitrate">Débit vidéo de la marche demandée (bits par seconde ; 0 = qualité d'origine en copie).</param>
+/// <param name="VideoBitrate">Débit annoncé de la marche servie (BANDWIDTH, bits par seconde, audio compris ; 0 = inconnu).</param>
 public sealed record Switch(DateTime At, int VideoBitrate);
 
 /// <summary>Une qualité proposée dans la playlist maîtresse.</summary>

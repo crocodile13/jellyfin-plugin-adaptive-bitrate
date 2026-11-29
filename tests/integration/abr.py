@@ -625,7 +625,7 @@ def browser_run(item, label: str, profile=None, length=130, shaped=False):
                     applied = kbps
                 if int(s) % 2 == 0:
                     m = (last_session().get("measure") or {})
-                    res.setdefault("server_trace", []).append((round(s), m.get("rateKbps"), m.get("lead"), m.get("served"), m.get("skipped")))
+                    res.setdefault("server_trace", []).append((round(s), m.get("rateKbps"), m.get("lead"), m.get("served"), m.get("jumps")))
                     if int(s) % 10 == 0:
                         res.setdefault("deliveries", []).append((round(s), m.get("deliveries")))
             else:
@@ -737,7 +737,7 @@ def browser_checks(item):
               f"mesure du serveur ({name}) : réseau bridé à 1600 kb/s, mesure médiane {med(shaped)} kb/s ({len(shaped)} relevés)")
         check(len(free) >= 2 and med(free) >= 8000, f"mesure du serveur ({name}) : réseau libre, mesure médiane {med(free)} kb/s")
         skipped = max((x[4] or 0 for x in run_.get("server_trace") or []), default=0)
-        check(skipped == 0, f"flux sans rupture ({name}) : aucun segment sauté par le lecteur ({skipped})")
+        check(skipped == 0, f"flux sans rupture ({name}) : aucun saut dans les demandes de segments ({skipped})")
     for run_ in (on, yoyo_player, yoyo_server, fmt):
         check(run_["max_hole"] <= 0.1, f"flux sans rupture ({run_['label']}) : aucun trou dans la vidéo chargée devant la lecture ({run_['max_hole']} s)")
         check(not run_["frozen_picture"], f"flux sans rupture ({run_['label']}) : l'image avance avec la lecture ({run_['frozen_picture']})")

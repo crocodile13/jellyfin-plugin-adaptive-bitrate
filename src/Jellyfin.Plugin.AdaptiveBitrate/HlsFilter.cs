@@ -269,9 +269,9 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
             }
 
             int requested = session.IndexOf(context.ActionArguments);
-            if (requested < 0)
+            if (requested < 0 || Arg<int>(context, "segmentId") < 0)
             {
-                return false;
+                return false;   // qualité inconnue, ou en-tête d'initialisation fMP4 (-1) : ni vidéo ni mesure
             }
 
             double seconds = Arg<long>(context, "actualSegmentLengthTicks") / 1e7;
@@ -290,7 +290,9 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
             lock (session)
             {
                 decision = session.Governor.Decide(requested, Arg<int>(context, "segmentId"), seconds > 0 ? seconds : 3, Now(), options);
-                fresh = decision.Rung != session.LastServed;
+                // nouvel encodage d'une marche transcodée (pas le premier segment de la lecture, pas une copie, plus rapide) :
+                // le démarrage qui compte pour la descente anticipée
+                fresh = decision.Rung != session.LastServed && session.LastServed >= 0 && !session.Rungs[decision.Rung].MayCopy;
                 session.LastServed = decision.Rung;
             }
 
@@ -306,8 +308,7 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
             }
 
             context.HttpContext.Items[ItemKey] = session;
-            var kbps = served.Values.GetValueOrDefault("allowVideoStreamCopy") is false ? (int)(served.Bandwidth / 1000) : 0;
-            _log.Requested(Arg<string>(context, "playSessionId") ?? string.Empty, kbps * 1000, DateTime.UtcNow);
+            _log.Requested(Arg<string>(context, "playSessionId") ?? string.Empty, (int)Math.Min(int.MaxValue, served.Bandwidth), DateTime.UtcNow);
             return fresh;
         }
         catch (Exception ex)
@@ -330,6 +331,7 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
         // segment suivant (Governor.Sending). Le temps de l'envoi lui-même ne dit rien : le système l'avale dans son tampon.
         double start = Now();
         await next().ConfigureAwait(false);
+        double end = Now();
         long bytes = context.HttpContext.Response.ContentLength ?? (context.Result is PhysicalFileResult f && System.IO.File.Exists(f.FileName) ? new System.IO.FileInfo(f.FileName).Length : 0);
         double waited = context.HttpContext.Items[AskedKey] is double asked ? start - asked : -1;
         if (waited >= 0 && context.HttpContext.Items[FreshKey] is true)
@@ -340,7 +342,7 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
 
         lock (session)
         {
-            session.Governor.Sending(context.HttpContext.Items[SegmentKey] is int seg ? seg : -10, bytes, start, waited);
+            session.Governor.Sending(context.HttpContext.Items[SegmentKey] is int seg ? seg : -10, bytes, start, end, waited);
         }
     }
 
