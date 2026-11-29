@@ -137,7 +137,8 @@
         }
         if (info && info.server) {
             var m = info.server;
-            line(body, tr('Mesure du serveur'), (m.rateKbps === null ? '—' : trf('{0} Mb/s livrés au lecteur', num(m.rateKbps / 1000, 2)))
+            line(body, tr('Mesure du serveur'), (typeof m.rateKbps === 'number' ? trf('le lien freine : {0} Mb/s', num(m.rateKbps / 1000, 2))
+                : typeof m.floorKbps === 'number' ? trf('le lien suit : au moins {0} Mb/s', num(m.floorKbps / 1000, 2)) : '—')
                 + (m.lead === null ? '' : ' · ' + trf('avance du lecteur {0} s', num(m.lead, 1))));
             if (typeof m.encoderWait === 'number' && m.encoderWait >= 0.05) {
                 line(body, tr('Encodage'), trf('{0} s d\'attente par segment de {1} s', num(m.encoderWait, 2), num(m.segment, 1)));

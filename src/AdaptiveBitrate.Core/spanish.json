@@ -70,7 +70,6 @@
   "transcodage vidéo interdit au compte": "transcodificación de vídeo no permitida a la cuenta",
   "{0} Mb/s": "{0} Mb/s",
   "{0} Mb/s (dernier segment) · {1} Mb/s (5 derniers)": "{0} Mb/s (último segmento) · {1} Mb/s (últimos 5)",
-  "{0} kb/s, {1} remontées retenues, {2} descentes anticipées": "{0} kb/s, {1} subidas retenidas, {2} bajadas anticipadas",
   "{0} remontées retenues, {1} descentes anticipées": "{0} subidas retenidas, {1} bajadas anticipadas",
   "{0} s d'avance": "{0} s por delante",
   "{0} sur {1}": "{0} de {1}",
@@ -85,7 +84,6 @@
   "Réglages appliqués": "Ajustes aplicados",
   "marge {0} · écart {1} s · {2} segments": "margen {0} · separación {1} s · {2} segmentos",
   "démarrage d'un encodage {0} s": "arranque de codificación {0} s",
-  "{0} Mb/s livrés au lecteur": "{0} Mb/s entregados al reproductor",
   "Encodage": "Codificación",
   "{0} s d'attente par segment de {1} s": "{0} s de espera por segmento de {1} s",
   "Encodage de Jellyfin : accélération matérielle {0}": "Codificación de Jellyfin: aceleración por hardware {0}",
@@ -112,5 +110,9 @@
   "qualité de départ": "calidad inicial",
   "Qualité servie par le serveur": "Calidad servida por el servidor",
   "Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL, et pour qui passe par un VPN (Jellyfin voit alors une adresse locale, même depuis un partage de connexion). Par défaut : hors du réseau local.": "La red local casi siempre basta; «todos» ayuda con un Wi-Fi débil o PLC, y para quien pasa por una VPN (Jellyfin ve entonces una dirección local, incluso desde un punto de acceso móvil). Por defecto: fuera de la red local.",
-  "Dernière lecture sans échelle : {0}.": "Última reproducción sin escalera: {0}."
+  "Dernière lecture sans échelle : {0}.": "Última reproducción sin escalera: {0}.",
+  "le lien freine : {0} Mb/s": "el enlace frena: {0} Mb/s",
+  "le lien suit : au moins {0} Mb/s": "el enlace aguanta: al menos {0} Mb/s",
+  "le lien freine : {0} kb/s": "el enlace frena: {0} kb/s",
+  "le lien suit : au moins {0} kb/s": "el enlace aguanta: al menos {0} kb/s"
 }

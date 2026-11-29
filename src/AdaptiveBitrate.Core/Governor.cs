@@ -66,7 +66,7 @@ public enum Verdict
 /// <param name="Bytes">Taille du segment.</param>
 /// <param name="Seconds">Du début de l'envoi à la demande du segment suivant.</param>
 /// <param name="Lead">Avance du lecteur quand il a demandé ce segment (secondes).</param>
-/// <param name="Kind">« mesure », « borne » (borne basse) ou « pause » (écartée).</param>
+/// <param name="Kind">« lien » (le lien freinait : son débit), « minimum » (le lien suivait) ou « pause » (écartée).</param>
 public sealed record Delivery(long Bytes, double Seconds, double Lead, string Kind);
 
 /// <summary>Décision pour un segment : la marche à servir (indice dans l'échelle, 0 = la plus haute) et pourquoi.</summary>
@@ -99,7 +99,9 @@ public sealed class Governor
     private static readonly Queue<double> StartupSamples = new();
 
     private readonly IReadOnlyList<int> _bandwidth;   // débit annoncé de chaque marche (bits/s), du plus haut au plus bas
-    private readonly Queue<double> _rates = new();
+    private readonly Queue<double> _rates = new();   // livraisons freinées par le lien (débit du lien)
+    private readonly Queue<double> _floor = new();   // toutes les livraisons (minimum du débit du lien)
+    private bool _slowNow;                           // la dernière livraison a été freinée par le lien
     private double _segment = 3;
     private long _sentBytes;
     private double _sentStart = double.NaN, _sentEnd = double.NaN, _sentSeconds, _sentLead;
@@ -134,7 +136,16 @@ public sealed class Governor
     public int Current { get; private set; }
 
     /// <summary>Débit d'envoi lissé (bits/s) sur les derniers segments, ou null avant la première mesure.</summary>
-    public double? Rate => _rates.Count > 0 ? Recent.Count / Recent.Sum(r => 1 / r) : null;   // moyenne harmonique : prudente
+    /// <remarks>
+    /// Seulement quand le lien est en train de freiner (dernière livraison plus lente que la vidéo du segment) : c'est le
+    /// seul cas où la mesure du serveur vaut le débit du lien. Sinon null : la livraison comprend aussi le rythme propre
+    /// du lecteur (traitement, tampon ; relevé au banc : environ 3 s par segment sur un réseau libre), elle ne donne qu'un
+    /// minimum (<see cref="Floor"/>).
+    /// </remarks>
+    public double? Rate => _slowNow && _rates.Count > 0 ? Recent.Count / Recent.Sum(r => 1 / r) : null;   // moyenne harmonique : prudente
+
+    /// <summary>Débit minimal prouvé par les dernières livraisons (bits/s ; le lien va au moins aussi vite), ou null.</summary>
+    public double? Floor => _floor.Count > 0 ? _floor.Max() : null;
 
     private List<double> Recent => _rates.Skip(Math.Max(0, _rates.Count - Window)).ToList();
 
@@ -219,10 +230,10 @@ public sealed class Governor
         return 1 + Math.Clamp(2 * sd / mean, 0.1, 1.0);
     }
 
-    /// <summary>Segments mesurés.</summary>
+    /// <summary>Livraisons freinées par le lien gardées (celles qui donnent son débit).</summary>
     public int Samples => _rates.Count;
 
-    /// <summary>Livraisons à peu près aussi longues que la vidéo du segment : bornes basses (le lecteur attendait peut-être).</summary>
+    /// <summary>Livraisons qui ne donnent qu'un minimum (le lien suivait : le rythme est celui du lecteur).</summary>
     public int Bounds { get; private set; }
 
     /// <summary>Sauts en avant dans les demandes (recherche dans la vidéo, ou segment manquant : un trou dans le flux).</summary>
@@ -363,12 +374,10 @@ public sealed class Governor
         }
     }
 
-    // la demande du segment suivant clôt la livraison du précédent. Mesure juste : livraison nettement plus courte que la
-    // vidéo du segment (le lecteur télécharge d'affilée), ou nettement plus longue (réseau lent : le lecteur n'attend
-    // jamais plus d'un segment de lui-même), ou écriture longue (le lien freinait), ou avance du lecteur qui fond. Démesurée
-    // sans aucun de ces signes : lecture en pause, écartée. À peu près la durée du segment, avance stable : réseau tout
-    // juste suffisant, ou lecteur qui attend que son tampon se vide (indiscernables) ; le débit vaut au moins cela : borne
-    // basse, qui ne fait que relever l'estimation.
+    // la demande du segment suivant clôt la livraison du précédent. Toute livraison donne un minimum du débit du lien
+    // (elle compte aussi le rythme propre du lecteur). Elle en donne la valeur quand le lien freinait : livraison plus
+    // longue que la vidéo du segment (le lecteur n'attend jamais autant de lui-même), écriture longue (le système
+    // n'avalait plus), ou avance du lecteur qui fond. Démesurée sans aucun de ces signes : lecture en pause, écartée.
     private void Measure(int segment, double now)
     {
         if (double.IsNaN(_sentStart) || segment != _sentSegment + 1)
@@ -394,24 +403,26 @@ public sealed class Governor
         bool linkBound = written >= 0.5 * took;
         // l'avance du lecteur a fondu sur ses dernières demandes : il ne suit plus, ce n'est pas une attente de sa part
         bool falling = _leads.Count >= 4 && _sentLead < _leads.Peek() - (0.25 * _sentSeconds);
+        bool tooLong = took > (4 * _sentSeconds) + 10;
         string kind;
-        if (linkBound || took < 0.8 * _sentSeconds || (took > 1.25 * _sentSeconds && took <= (4 * _sentSeconds) + 10) || (falling && took <= (4 * _sentSeconds) + 10))
+        if (linkBound || (!tooLong && (took > 1.25 * _sentSeconds || (falling && took >= 0.8 * _sentSeconds))))
         {
-            kind = "mesure";
-            Add(rate);
+            kind = "lien";
+            _slowNow = true;
+            Add(_rates, rate);
+            Add(_floor, rate);
         }
-        else if (took > (4 * _sentSeconds) + 10)
+        else if (tooLong)
         {
             kind = "pause";
         }
         else
         {
-            kind = "borne";
+            // plus rapide que la vidéo, ou à peu près au même rythme : le lien suit ; minimum seulement
+            kind = "minimum";
+            _slowNow = false;
             Bounds++;
-            if (Rate is not double r || rate > r)
-            {
-                Add(rate);
-            }
+            Add(_floor, rate);
         }
 
         _raw.Enqueue(new Delivery(_sentBytes, Math.Round(took, 3), Math.Round(_sentLead, 1), kind));
@@ -421,12 +432,12 @@ public sealed class Governor
         }
     }
 
-    private void Add(double rate)
+    private static void Add(Queue<double> q, double rate)
     {
-        _rates.Enqueue(rate);
-        while (_rates.Count > Spread)
+        q.Enqueue(rate);
+        while (q.Count > Spread)
         {
-            _rates.Dequeue();
+            q.Dequeue();
         }
     }
 
@@ -467,7 +478,9 @@ public sealed class Governor
             if (jump)
             {
                 _rates.Clear();
+                _floor.Clear();
                 _leads.Clear();
+                _slowNow = false;
             }
         }
         else if (back is > 0 and <= 2)

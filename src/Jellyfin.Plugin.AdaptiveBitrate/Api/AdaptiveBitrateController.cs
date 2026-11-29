@@ -71,7 +71,8 @@ public sealed class AdaptiveBitrateController : ControllerBase
             var g = s.Governor;
             return new
             {
-                rateKbps = g.Rate is double r ? (int)(r / 1000) : (int?)null, lead = g.Lead is double l ? Math.Round(l, 1) : (double?)null,
+                // débit du lien quand il freine les livraisons ; sinon seulement un minimum (le lien suit)
+                rateKbps = g.Rate is double r ? (int)(r / 1000) : (int?)null, floorKbps = g.Floor is double f ? (int)(f / 1000) : (int?)null, lead = g.Lead is double l ? Math.Round(l, 1) : (double?)null,
                 served = g.Current, held = g.Held, anticipated = g.Anticipated, samples = g.Samples, pilotable = s.Pilotable,
                 bounds = g.Bounds, jumps = g.Jumps, deliveries = g.Deliveries.Select(x => new { bytes = x.Bytes, seconds = x.Seconds, lead = x.Lead, kind = x.Kind }), segment = Math.Round(g.SegmentSeconds, 1),
                 encoderWait = g.EncoderLoad is double w ? Math.Round(w * g.SegmentSeconds, 2) : (double?)null,

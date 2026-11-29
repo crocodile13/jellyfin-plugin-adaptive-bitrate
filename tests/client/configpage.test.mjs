@@ -54,7 +54,7 @@ await test('réglages lus, état et lectures récentes affichés (texte brut, ri
     assert.ok(cells.includes('Film <b>gras</b>'), 'titre affiché tel quel');
     assert.equal(d.querySelector('#abrSessions b'), null);
     assert.ok(cells.includes('8108 → 2880 → 1728 → 4800'));
-    assert.ok(cells.includes('9100 kb/s, 1 remontées retenues, 0 descentes anticipées'));
+    assert.ok(cells.includes('le lien freine : 9100 kb/s · 1 remontées retenues, 0 descentes anticipées'));
     assert.ok(cells.includes('marge 1,32 · écart 7,5 s · 2 segments'), 'valeurs réellement appliquées (automatiques)');
     assert.match(d.getElementById('abrHealth').textContent, /Démarrage d'un encodage sur ce serveur : 1,4 s/);
     assert.match(d.getElementById('abrHealth').textContent, /Dernière lecture sans échelle : lecteur du réseau local\./);

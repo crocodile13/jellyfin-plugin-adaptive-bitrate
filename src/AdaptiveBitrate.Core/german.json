@@ -70,7 +70,6 @@
   "transcodage vidéo interdit au compte": "Videotranskodierung für das Konto nicht erlaubt",
   "{0} Mb/s": "{0} Mb/s",
   "{0} Mb/s (dernier segment) · {1} Mb/s (5 derniers)": "{0} Mb/s (letztes Segment) · {1} Mb/s (letzte 5)",
-  "{0} kb/s, {1} remontées retenues, {2} descentes anticipées": "{0} kb/s, {1} zurückgehaltene Anstiege, {2} vorab abgesenkt",
   "{0} remontées retenues, {1} descentes anticipées": "{0} zurückgehaltene Anstiege, {1} vorab abgesenkt",
   "{0} s d'avance": "{0} s Vorlauf",
   "{0} sur {1}": "{0} von {1}",
@@ -85,7 +84,6 @@
   "Réglages appliqués": "Angewandte Einstellungen",
   "marge {0} · écart {1} s · {2} segments": "Reserve {0} · Abstand {1} s · {2} Segmente",
   "démarrage d'un encodage {0} s": "Kodierungsstart {0} s",
-  "{0} Mb/s livrés au lecteur": "{0} Mb/s an den Player geliefert",
   "Encodage": "Kodierung",
   "{0} s d'attente par segment de {1} s": "{0} s Wartezeit pro Segment von {1} s",
   "Encodage de Jellyfin : accélération matérielle {0}": "Jellyfin-Kodierung: Hardwarebeschleunigung {0}",
@@ -112,5 +110,9 @@
   "qualité de départ": "Startqualität",
   "Qualité servie par le serveur": "Vom Server gelieferte Qualität",
   "Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL, et pour qui passe par un VPN (Jellyfin voit alors une adresse locale, même depuis un partage de connexion). Par défaut : hors du réseau local.": "Das lokale Netz reicht fast immer; „alle“ hilft bei schwachem WLAN oder Powerline und für alle, die über ein VPN kommen (Jellyfin sieht dann eine lokale Adresse, selbst über einen Handy-Hotspot). Standard: außerhalb des lokalen Netzes.",
-  "Dernière lecture sans échelle : {0}.": "Letzte Wiedergabe ohne Leiter: {0}."
+  "Dernière lecture sans échelle : {0}.": "Letzte Wiedergabe ohne Leiter: {0}.",
+  "le lien freine : {0} Mb/s": "die Verbindung bremst: {0} Mb/s",
+  "le lien suit : au moins {0} Mb/s": "die Verbindung hält mit: mindestens {0} Mb/s",
+  "le lien freine : {0} kb/s": "die Verbindung bremst: {0} kb/s",
+  "le lien suit : au moins {0} kb/s": "die Verbindung hält mit: mindestens {0} kb/s"
 }

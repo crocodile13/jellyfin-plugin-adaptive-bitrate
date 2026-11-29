@@ -369,18 +369,19 @@ def timeline(base, pa: str, pb: str, k: int, what: str):
         got = frames(fb)
         if got and min(got) <= hi and max(got) >= lo:
             ib.update(got)
-    common = sorted(set(ia) & set(ib))
-    if not check(len(common) >= 10, f"{what} : {len(common)} images aux mêmes horodatages dans les deux qualités"):
+    times = sorted(ib)
+    nearest = lambda t: min(times, key=lambda u: abs(u - t)) if times else None
+    common = [t for t in sorted(ia) if times and abs(nearest(t) - t) <= 0.021]   # à une demi-image près (24 images/s)
+    if not check(len(common) >= 10, f"{what} : {len(common)} images aux mêmes horodatages dans les deux qualités ({len(ia)} et {len(ib)} images, de {min(ia)} et {times[0] if times else None} s)"):
         return
     diff = lambda x, y: sum(abs(p - q) for p, q in zip(x, y)) / len(x)
-    times = sorted(ib)
     # pour chaque image, l'image de l'autre qualité qui lui ressemble le plus : décalage en images
     shifts = []
     for t in common[::max(1, len(common) // 12)]:
-        i = times.index(t)
+        i = times.index(nearest(t))
         near = times[max(0, i - 12):i + 13]
         best = min(near, key=lambda u: diff(ia[t], ib[u]))
-        shifts.append(round((best - t) * 24))
+        shifts.append(round((best - nearest(t)) * 24))
     ok = sum(1 for x in shifts if x == 0) >= len(shifts) * 0.8
     check(ok, f"{what} : même image au même horodatage que les qualités transcodées (décalages en images : {shifts})")
 
@@ -397,7 +398,7 @@ def burned(base, playlist: str, name: str, what: str):
         f = PROBE / f"{name}{i}.ts"
         f.write_bytes(http("GET", base + segs[i], raw=True, timeout=300))
         first = first_pts(probe(f), "video")
-        r = subprocess.run(["docker", "exec", JF, "/usr/lib/jellyfin-ffmpeg/ffmpeg", "-hide_banner", "-i", "/probe/" + f.name, "-an",
+        r = subprocess.run(["docker", "exec", JF, "/usr/lib/jellyfin-ffmpeg/ffmpeg", "-hide_banner", "-copyts", "-i", "/probe/" + f.name, "-an",
                             "-vf", "crop=iw:ih*0.16:0:ih*0.83,format=gray,blackframe=amount=99:threshold=40,showinfo", "-f", "null", "-"],
                            capture_output=True, text=True)
         black = {int(m.group(1)) for m in re.finditer(r"\[Parsed_blackframe[^\]]*\] frame:(\d+)", r.stderr)}
@@ -408,7 +409,9 @@ def burned(base, playlist: str, name: str, what: str):
     off = next((t for (t, a), (_, b) in zip(frames, frames[1:]) if a and not b and t > 33), None)
     on = next((t for (t, a), (_, b) in zip(frames, frames[1:]) if not a and b and t > 34.2), None)
     ok = off is not None and on is not None and abs(off - 34) <= 0.15 and abs(on - 35) <= 0.15
-    check(ok, f"{what} : sous-titre incrusté qui disparaît à {off if off is None else round(off, 2)} s (34) et revient à {on if on is None else round(on, 2)} s (35)")
+    shown = sum(1 for _, x in frames if x)
+    span = (round(frames[0][0], 2), round(frames[-1][0], 2)) if frames else None
+    check(ok, f"{what} : sous-titre incrusté qui disparaît à {off if off is None else round(off, 2)} s (34) et revient à {on if on is None else round(on, 2)} s (35) ({len(frames)} images de {span}, {shown} avec du texte)")
     return off, on
 
 
@@ -656,7 +659,9 @@ def browser_run(item, label: str, profile=None, length=130, shaped=False):
         res["max_hole"] = round(max((x.get("hole") or 0 for x in samples), default=0), 2)
         frozen = [x["s"] for a, x in zip(samples, samples[1:]) if x["frames"] <= a["frames"] and abs(x["t"] - a["t"]) > 0.5]
         res["frozen_picture"] = frozen[:5]
-        mute = [x["s"] for a, x in zip(samples, samples[1:]) if x["audio"] <= a["audio"] and abs(x["t"] - a["t"]) > 0.5]
+        # son arrêté : trois relevés de suite sans octet décodé de plus alors que la lecture avance (Chrome ne met pas son
+        # compteur à jour à chaque seconde)
+        mute = [x["s"] for a, x in zip(samples, samples[3:]) if x["audio"] <= a["audio"] and x["t"] - a["t"] > 2]
         res["silent"] = mute[:5]
         # sous-titres : la ligne affichée est celle du moment (« Subtitle line N » de N*5-5 à N*5-1 s) ; on ignore les
         # instants à moins d'une demi-seconde d'un changement de ligne (relevé toutes les secondes)
@@ -730,12 +735,15 @@ def browser_checks(item):
     # restait vers 1 Gb/s même bridée : ce contrôle l'aurait vue.
     for name, run_ in (("le lecteur décide", yoyo_player), ("le serveur pilote", yoyo_server)):
         trace = [x for x in run_.get("server_trace") or [] if x[1]]
+        full = run_.get("server_trace") or []
         shaped = sorted(x[1] for x in trace if any(a + 8 <= x[0] < b for a, b, _ in YOYO))
-        free = sorted(x[1] for x in trace if x[0] >= YOYO[-1][1] + 10)
+        free = [x for x in full if x[0] >= YOYO[-1][1] + 10]
         med = lambda v: v[len(v) // 2] if v else None
         check(len(shaped) >= 3 and 800 <= med(shaped) <= 3200,
-              f"mesure du serveur ({name}) : réseau bridé à 1600 kb/s, mesure médiane {med(shaped)} kb/s ({len(shaped)} relevés)")
-        check(len(free) >= 2 and med(free) >= 8000, f"mesure du serveur ({name}) : réseau libre, mesure médiane {med(free)} kb/s")
+              f"mesure du serveur ({name}) : réseau bridé à 1600 kb/s, le lien freine à {med(shaped)} kb/s (médiane de {len(shaped)} relevés)")
+        slow = [x for x in free if x[1]]
+        check(len(free) >= 3 and len(slow) <= len(free) // 4,
+              f"mesure du serveur ({name}) : réseau libre revenu, le lien ne freine plus ({len(slow)} relevés sur {len(free)} disent le contraire)")
         skipped = max((x[4] or 0 for x in run_.get("server_trace") or []), default=0)
         check(skipped == 0, f"flux sans rupture ({name}) : aucun saut dans les demandes de segments ({skipped})")
     for run_ in (on, yoyo_player, yoyo_server, fmt):
