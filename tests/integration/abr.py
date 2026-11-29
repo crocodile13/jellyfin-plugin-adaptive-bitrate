@@ -8,6 +8,7 @@ secret. Rapport : $ABR_OUT/report.md (résumé du job) et report.json ; code de 
 """
 from __future__ import annotations
 
+import http.client as http_client
 import json
 import os
 import re
@@ -50,6 +51,18 @@ class HttpError(Exception):
 
 
 def http(method: str, path: str, body=None, query: dict | None = None, raw=False, timeout=120):
+    # segment dont l'envoi est coupé (le test passe d'une qualité à l'autre dans la même lecture : Jellyfin arrête
+    # l'encodage précédent) : redemandé, comme le fait un lecteur
+    for attempt in range(3):
+        try:
+            return _http(method, path, body, query, raw, timeout)
+        except http_client.IncompleteRead:
+            if attempt == 2 or method != "GET":
+                raise
+            time.sleep(1)
+
+
+def _http(method: str, path: str, body=None, query: dict | None = None, raw=False, timeout=120):
     url = path if path.startswith("http") else BASE + path
     if query:
         url += ("&" if "?" in url else "?") + urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
