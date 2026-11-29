@@ -253,7 +253,7 @@ def api_checks(item):
     a2, s1 = audio[-1], subs[0]
 
     # 1. transcodage (6 Mb/s demandés sur un fichier à 8 Mb/s) : échelle complète sous la qualité de départ
-    configure(Enabled=True, Scope="All", MaxRungs=4, Step=0.6, MinBitrateKbps=700, RungsAbove=0, PreferAdaptive=False)
+    configure(Enabled=True, Scope="All", MaxRungs=4, Step=0.6, MinBitrateKbps=700, RungsAbove=0, AdaptiveStream="Off")
     src, murl, text = master(playback(item, 6_000_000, audio=a2, subtitle=s1))
     check(text is not None, "transcodage : une playlist HLS maîtresse")
     v = variants(text or "")
@@ -297,10 +297,21 @@ def api_checks(item):
     check(len(variants(text or "")) == 1, "lecteur local, réglage « hors du réseau local » : une seule qualité")
 
     # 5. flux adaptatif plutôt que lecture directe : vidéo copiée en tête, transcodages dessous
-    configure(Enabled=True, Scope="All", PreferAdaptive=False)
+    configure(Enabled=True, Scope="All", AdaptiveStream="Off")
     src, _, _ = master(playback(item, 100_000_000))
     check(src.get("SupportsDirectPlay") is True, "option coupée : lecture directe possible")
-    configure(PreferAdaptive=True)
+    # automatique : lecture directe quand le lecteur annonce au moins deux fois le débit du fichier (8 Mb/s), flux
+    # adaptatif sinon (débit annoncé lu dans le corps de la demande, comme le fait jellyfin-web)
+    configure(AdaptiveStream="Auto", DirectHeadroom=2)
+    src, _, _ = master(playback(item, 100_000_000))
+    check(src.get("SupportsDirectPlay") is True, "automatique, 100 Mb/s annoncés pour un fichier à 8 Mb/s : lecture directe")
+    src, _, text = master(playback(item, 12_000_000))
+    check(src.get("SupportsDirectPlay") is False and text is not None and len(variants(text)) >= 3,
+          f"automatique, 12 Mb/s annoncés : flux adaptatif ({len(variants(text or ''))} qualités)")
+    st = (http("GET", "/AdaptiveBitrate/Status", query={"lang": "fr"}).get("encoding") or {})
+    report["encoding"] = st
+    check(isinstance(st.get("transcodeFreeMb"), int) and st.get("capacity"), f"état : place des transcodages et lectures simultanées possibles ({st.get('transcodeFreeMb')} Mo, {st.get('capacity')})")
+    configure(AdaptiveStream="Always")
     src, murl, text = master(playback(item, 100_000_000))
     v = variants(text or "")
     report["ladder_remux"] = [(x["bandwidth"], x["resolution"], x["query"].get("videobitrate")) for x in v]
@@ -400,7 +411,7 @@ def formats_checks(item):
           f"vidéo des formats : son {sorted(audio)}, sous-titres {sorted(subs)}")
     srt = subs.get("subrip", subs.get("srt"))
     ass = subs.get("ass", subs.get("ssa"))
-    configure(Enabled=True, Scope="All", MaxRungs=4, Step=0.5, MinBitrateKbps=700, RungsAbove=0, PreferAdaptive=False)
+    configure(Enabled=True, Scope="All", MaxRungs=4, Step=0.5, MinBitrateKbps=700, RungsAbove=0, AdaptiveStream="Off")
     hls_profile = dict(PROFILE, SubtitleProfiles=[{"Format": "vtt", "Method": "Hls"}])
     for codec, what in (("ac3", "son AC3 5.1 ré-encodé"), ("aac", "son AAC mono 44,1 kHz copié")):
         if codec not in audio or srt is None:
@@ -574,6 +585,8 @@ def browser_run(item, label: str, profile=None, length=130, shaped=False):
                 if int(s) % 2 == 0:
                     m = (last_session().get("measure") or {})
                     res.setdefault("server_trace", []).append((round(s), m.get("rateKbps"), m.get("lead"), m.get("served"), m.get("skipped")))
+                    if int(s) % 10 == 0:
+                        res.setdefault("deliveries", []).append((round(s), m.get("deliveries")))
             else:
                 cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 20, "downloadThroughput": kbps * 1000 / 8 if kbps > 0 else -1,
                                                               "uploadThroughput": -1})
@@ -629,13 +642,13 @@ def subtitles_on():
 def browser_checks(item):
     subtitles_on()
     # même flux HLS dans les deux essais (vidéo copiée en tête) : avec l'échelle, puis sans (aucune qualité dessous)
-    configure(Enabled=True, Scope="All", PreferAdaptive=True, MaxRungs=4, DebugOverlay="Admins")
+    configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=4, DebugOverlay="Admins")
     on = browser_run(item, "echelle")
-    configure(Enabled=True, Scope="All", PreferAdaptive=True, MaxRungs=0, DebugOverlay="Off")
+    configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=0, DebugOverlay="Off")
     off = browser_run(item, "sans-echelle")
     configure(MaxRungs=4)
     # réseau qui fait le yoyo : échelle seule (le lecteur décide), puis pilotage par le serveur
-    configure(Enabled=True, Scope="All", PreferAdaptive=True, MaxRungs=4, ServerControl=False, DebugOverlay="Off")
+    configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=4, ServerControl=False, DebugOverlay="Off")
     yoyo_player = browser_run(item, "yoyo-lecteur", YOYO, 110, shaped=True)
     yoyo_player["server"] = last_session()
     # réactivité automatique (0 = automatique : écart, marge, segments mesurés ; moment de la descente anticipée)
@@ -644,7 +657,7 @@ def browser_checks(item):
     yoyo_server["server"] = last_session()
     configure(ServerControl=False)
     # formats : son AC3 5.1 ré-encodé en AAC dans chaque qualité, sous-titres SRT du fichier (baisse du réseau)
-    configure(Enabled=True, Scope="All", PreferAdaptive=True, MaxRungs=4, DebugOverlay="Off")
+    configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=4, DebugOverlay="Off")
     fmt = browser_run(ITEMS["formats"], "formats")
     report["formats_browser"] = {k: v for k, v in fmt.items() if k != "samples"}
     fs = fmt.get("subtitles") or {}

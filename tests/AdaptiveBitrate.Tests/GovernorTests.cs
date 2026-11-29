@@ -70,6 +70,25 @@ public class GovernorTests
     }
 
     [Fact]
+    public void ADeliveryAboutAsLongAsTheSegmentOnlyRaisesTheEstimateAndASlowOneLowersIt()
+    {
+        var off = new GovernorOptions();
+        var g = new Governor(Ladder);
+        int seg = 0;
+        double t = 0;
+        for (int i = 0; i < 3; i++) { t = Step(g, 2, ref seg, t, 50, off, out _); }           // réseau libre : 50 Mb/s
+        g.Decide(2, seg, 4, t, off);
+        Assert.InRange(g.Rate!.Value, 49e6, 51e6);
+        // le lecteur n'avance plus qu'au rythme de la vidéo (tampon plein, ou réseau tout juste suffisant) : borne basse
+        for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, 0); t += 4; g.Decide(2, seg, 4, t, off); }
+        Assert.InRange(g.Rate!.Value, 49e6, 51e6);
+        Assert.Equal(new[] { "borne", "borne", "borne" }, g.Deliveries.TakeLast(3).Select(x => x.Kind));
+        // réseau à 1,6 Mb/s, avance du lecteur faible : chaque segment met 6,25 s, l'estimation tombe
+        for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, 0); t += Bytes(2) * 8 / 1.6e6; g.Decide(2, seg, 4, t, off); }
+        Assert.InRange(g.Rate!.Value, 1.55e6, 1.65e6);
+    }
+
+    [Fact]
     public void APlayerSteppingDownIsAlwaysServedAtOnce()
     {
         var g = new Governor(Ladder);

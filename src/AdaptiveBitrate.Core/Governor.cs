@@ -63,6 +63,13 @@ public enum Verdict
     Anticipated,
 }
 
+/// <summary>Une livraison de segment mesurée (diagnostic).</summary>
+/// <param name="Bytes">Taille du segment.</param>
+/// <param name="Seconds">Du début de l'envoi à la demande du segment suivant.</param>
+/// <param name="Lead">Avance du lecteur quand il a demandé ce segment (secondes).</param>
+/// <param name="Kind">« mesure », « borne » (borne basse) ou « pause » (écartée).</param>
+public sealed record Delivery(long Bytes, double Seconds, double Lead, string Kind);
+
 /// <summary>Décision pour un segment : la marche à servir (indice dans l'échelle, 0 = la plus haute) et pourquoi.</summary>
 /// <param name="Rung">Marche servie.</param>
 /// <param name="Verdict">Raison.</param>
@@ -98,6 +105,7 @@ public sealed class Governor
     private double _sentStart = double.NaN, _sentSeconds, _sentLead;
     private int _sentSegment = -10;
     private readonly Queue<double> _waits = new();
+    private readonly Queue<Delivery> _raw = new();
     private double _lastChange = double.NegativeInfinity, _lastDown = double.NegativeInfinity;
     private double _anchorWall = double.NaN, _anchorMedia, _media, _lastRequest = double.NaN;
     private int _lastSegment = -2;
@@ -214,6 +222,9 @@ public sealed class Governor
     /// </summary>
     public double? EncoderLoad => _waits.Count > 0 ? _waits.Average() : null;
 
+    /// <summary>Dernières livraisons mesurées (diagnostic : octets, durée, avance du lecteur, verdict).</summary>
+    public IReadOnlyList<Delivery> Deliveries => _raw.ToList();
+
     /// <summary>Durée des segments (secondes, la dernière demandée).</summary>
     public double SegmentSeconds => _segment;
 
@@ -323,11 +334,12 @@ public sealed class Governor
         }
     }
 
-    // la demande du segment suivant clôt la livraison du précédent ; écartée quand le lecteur a pu attendre de lui-même :
-    // livraison aussi longue que la vidéo du segment alors qu'il avait déjà beaucoup d'avance en demandant ce segment
-    // (tampon plein, ou lecture en pause ; l'avance compte le segment demandé : plus d'un demi-segment de réserve en plus,
-    // au moins 4 s, car jellyfin-web limite son tampon à 6 s aux débits élevés). Avec peu d'avance, il n'avait aucune
-    // raison d'attendre : livraison lente.
+    // la demande du segment suivant clôt la livraison du précédent. Livraison nettement plus courte que la vidéo du
+    // segment : le lecteur télécharge d'affilée, mesure juste. Nettement plus longue : réseau lent (le lecteur n'attend
+    // jamais plus d'un segment de lui-même), mesure juste ; démesurée : lecture en pause, écartée. À peu près la durée du
+    // segment : réseau tout juste suffisant, ou lecteur qui attend que son tampon se vide (jellyfin-web garde parfois à
+    // peine 6 s d'avance : l'avance ne les distingue pas) ; le débit vaut au moins cela : borne basse, qui ne fait que
+    // relever l'estimation.
     private void Measure(int segment, double now)
     {
         if (double.IsNaN(_sentStart) || segment != _sentSegment + 1)
@@ -343,18 +355,42 @@ public sealed class Governor
 
         double took = now - _sentStart;
         _sentStart = double.NaN;
-        if (took <= 0)
+        if (took <= 0 || _sentSeconds <= 0)
         {
             return;
         }
 
-        if (took >= 0.8 * _sentSeconds && _sentLead > Math.Max(1.5 * _sentSeconds, 4))
+        double rate = _sentBytes * 8 / Math.Max(took, 0.005);
+        string kind;
+        if (took > (4 * _sentSeconds) + 10)
         {
+            kind = "pause";
+        }
+        else if (took < 0.8 * _sentSeconds || took > 1.25 * _sentSeconds)
+        {
+            kind = "mesure";
+            Add(rate);
+        }
+        else
+        {
+            kind = "borne";
             Paced++;
-            return;
+            if (Rate is not double r || rate > r)
+            {
+                Add(rate);
+            }
         }
 
-        _rates.Enqueue(_sentBytes * 8 / Math.Max(took, 0.005));
+        _raw.Enqueue(new Delivery(_sentBytes, Math.Round(took, 3), Math.Round(_sentLead, 1), kind));
+        while (_raw.Count > 8)
+        {
+            _raw.Dequeue();
+        }
+    }
+
+    private void Add(double rate)
+    {
+        _rates.Enqueue(rate);
         while (_rates.Count > Spread)
         {
             _rates.Dequeue();

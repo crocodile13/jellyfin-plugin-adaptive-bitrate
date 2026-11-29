@@ -66,9 +66,16 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public string ExcludedClients { get; set; } = string.Empty;
 
     /// <summary>
-    /// Lecteurs hors du réseau local : le flux adaptatif (HLS) plutôt que la lecture directe du fichier, pour qu'une baisse
-    /// du réseau ne coupe pas la lecture. Expérimental, coupé par défaut.
+    /// Flux adaptatif (HLS, vidéo copiée en tête) plutôt que lecture directe du fichier, pour qu'une baisse du réseau fasse
+    /// descendre la qualité au lieu d'arrêter l'image. Automatique par défaut : seulement quand le réseau annoncé par le
+    /// lecteur a peu de marge sur le débit du fichier (<see cref="DirectHeadroom"/>).
     /// </summary>
+    public AdaptiveStream AdaptiveStream { get; set; } = AdaptiveStream.Auto;
+
+    /// <summary>Mode automatique : marge de débit (débit annoncé par le lecteur / débit du fichier) qui garde la lecture directe.</summary>
+    public double DirectHeadroom { get; set; } = 2;
+
+    /// <summary>Ancien réglage (1.1.0 et avant : case à cocher), lu une fois par la migration.</summary>
     public bool PreferAdaptive { get; set; }
 
     /// <summary>Langue de la page de configuration.</summary>

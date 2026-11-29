@@ -1,3 +1,4 @@
+using AdaptiveBitrate.Core;
 using System;
 using System.Collections.Generic;
 using Jellyfin.Plugin.AdaptiveBitrate.Configuration;
@@ -28,7 +29,7 @@ public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     private void Migrate()
     {
         var c = Configuration;
-        if (c.SettingsVersion >= 2)
+        if (c.SettingsVersion >= 3)
         {
             return;
         }
@@ -40,22 +41,27 @@ public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         }
 
         // 1.2.0 : réactivité du pilotage automatique (anciens défauts fixes : 10 s, 1,25, 2 segments)
-        if (c.MinChangeSeconds == 10)
+        if (c.SettingsVersion < 2 && c.MinChangeSeconds == 10)
         {
             c.MinChangeSeconds = 0;
         }
 
-        if (Math.Abs(c.Margin - 1.25) < 1e-9)
+        if (c.SettingsVersion < 2 && Math.Abs(c.Margin - 1.25) < 1e-9)
         {
             c.Margin = 0;
         }
 
-        if (c.MinSamples == 2)
+        if (c.SettingsVersion < 2 && c.MinSamples == 2)
         {
             c.MinSamples = 0;
         }
 
-        c.SettingsVersion = 2;
+        // 1.2.0 : flux adaptatif en trois choix ; la case cochée devient « toujours », décochée « automatique » (le nouveau
+        // défaut : lecture directe tant que le réseau a de la marge)
+        c.AdaptiveStream = c.PreferAdaptive ? AdaptiveStream.Always : AdaptiveStream.Auto;
+        c.PreferAdaptive = false;
+
+        c.SettingsVersion = 3;
         SaveConfiguration();
     }
 
