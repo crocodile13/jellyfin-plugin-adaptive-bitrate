@@ -62,25 +62,26 @@ public sealed class PlaybackInfoFilter : IAsyncActionFilter, IOrderedFilter
             var user = Guid.TryParse(http.User.FindFirst("Jellyfin-UserId")?.Value, out var g) ? _users.GetUserById(g) : null;
             bool transcode = user is not null && user.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableVideoPlaybackTranscoding);
             var request = new PlaybackRequest(local, false, http.User.FindFirst("Jellyfin-Client")?.Value, transcode);
-            var source = Source(itemId);
+            var source = Source(itemId, context.ActionArguments.TryGetValue("mediaSourceId", out var ms) ? ms as string : null);
             long bitrate = source?.Bitrate ?? 0;
             if (Policy.Skip(cfg.Enabled, cfg.Scope, Policy.ParseClients(cfg.ExcludedClients), request) is null
                 && Policy.PreferAdaptive(cfg.AdaptiveStream, bitrate, PlayerMax(context), cfg.DirectHeadroom))
             {
                 // place pour les segments : sinon la lecture directe reste (un dossier des transcodages plein casse la lecture)
                 var e = _config.GetEncodingOptions();
-                long need = Policy.DiskNeeded(source?.Size ?? 0, bitrate, e.EnableSegmentDeletion, e.SegmentKeepSeconds);
+                long need = Policy.DiskNeeded(source?.Size ?? 0, bitrate, e.EnableSegmentDeletion, e.SegmentKeepSeconds, e.EnableThrottling, e.ThrottleDelaySeconds);
                 long free = TranscodeFree(_config);
                 // les autres lectures en cours écrivent au même endroit : chacune compte pour autant
-                int others = _sessions.Active(TimeSpan.FromMinutes(2));
+                int others = _sessions.Active(TimeSpan.FromSeconds(45));   // une lecture tout juste finie ne compte plus
                 if (Policy.EnoughDisk(free, need * (1 + others)))
                 {
                     context.ActionArguments["enableDirectPlay"] = false;
                 }
                 else
                 {
+                    bool quiet = LastDiskRefusal is DateTime last && DateTime.UtcNow - last < TimeSpan.FromMinutes(10);
                     LastDiskRefusal = DateTime.UtcNow;
-                    _logger.LogWarning("Adaptive Bitrate: direct play kept, the transcode folder has {Free} MB free and the adaptive stream needs about {Need} MB (enable segment deletion in Jellyfin's transcoding settings)", free / 1_000_000, need / 1_000_000);
+                    _logger.Log(quiet ? LogLevel.Debug : LogLevel.Warning, "Adaptive Bitrate: direct play kept, the transcode folder has {Free} MB free and the adaptive stream needs about {Need} MB (enable segment deletion in Jellyfin's transcoding settings)", free / 1_000_000, need / 1_000_000);
                 }
             }
         }
@@ -106,8 +107,16 @@ public sealed class PlaybackInfoFilter : IAsyncActionFilter, IOrderedFilter
     }
 
     /// <summary>Source principale de la vidéo, ou null.</summary>
-    private MediaBrowser.Model.Dto.MediaSourceInfo? Source(Guid itemId)
-        => _library.GetItemById(itemId) is BaseItem item ? _sources.GetStaticMediaSources(item, false).FirstOrDefault() : null;
+    private MediaBrowser.Model.Dto.MediaSourceInfo? Source(Guid itemId, string? mediaSourceId)
+    {
+        if (_library.GetItemById(itemId) is not BaseItem item)
+        {
+            return null;
+        }
+
+        var all = _sources.GetStaticMediaSources(item, false);
+        return all.FirstOrDefault(s => string.Equals(s.Id, mediaSourceId, StringComparison.OrdinalIgnoreCase)) ?? all.FirstOrDefault();
+    }
 
     /// <summary>Débit maximal annoncé par le lecteur : paramètre de la requête, sinon champ du corps (comme Jellyfin).</summary>
     private static long? PlayerMax(ActionExecutingContext context)

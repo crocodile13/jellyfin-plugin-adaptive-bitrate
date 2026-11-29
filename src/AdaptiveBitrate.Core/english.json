@@ -27,7 +27,6 @@
   "Jellyfin {0} : testé.": "Jellyfin {0}: tested.",
   "La playlist HLS de cette version de Jellyfin n'a pas la forme attendue : le plugin ne la modifie pas.": "The HLS playlist of this Jellyfin version does not have the expected shape: the plugin leaves it untouched.",
   "Langue de cette page": "Language of this page",
-  "Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL. Par défaut : hors du réseau local.": "The local network is almost always enough; “all” helps with weak Wi-Fi or powerline. Default: outside the local network.",
   "Le serveur pilote la qualité envoyée": "The server controls the quality sent",
   "Lecteurs concernés": "Players concerned",
   "Lecture directe": "Direct play",
@@ -64,8 +63,6 @@
   "hors du réseau local": "outside the local network",
   "le serveur ne pilote pas la qualité": "the server does not control the quality",
   "lecteur du réseau local": "player on the local network",
-  "origine": "original",
-  "origine (vidéo copiée)": "original (video copied)",
   "pas de flux HLS (lecture directe, ou flux sans échelle)": "no HLS stream (direct play, or a stream without a ladder)",
   "plugin coupé": "plugin off",
   "tous (réseau local compris)": "all (local network included)",
@@ -111,5 +108,9 @@
   "Dossier des transcodages : {0} Go libres ; sans suppression des segments, une lecture en flux adaptatif peut y écrire tout le fichier. Activez « Supprimer les segments » et « Limiter le transcodage » dans les réglages de transcodage de Jellyfin.": "Transcode folder: {0} GB free; without segment deletion, an adaptive-stream playback can write the whole file there. Turn on “Delete segments” and “Throttle transcodes” in Jellyfin's transcoding settings.",
   "Lectures simultanées possibles en flux adaptatif, d'après la place des transcodages (film de 2 h) : {0}.": "Simultaneous adaptive-stream playbacks the transcode folder can hold (2 h film): {0}.",
   "{0} à {1} Mb/s": "{0} at {1} Mb/s",
-  "Le serveur mesure le temps que met chaque segment à arriver au lecteur, du début de son envoi à la demande du suivant (le débit réel, réseau, proxy et VPN compris, sans rien télécharger en plus), et déduit l'avance du lecteur du rythme de ses demandes : toujours, pour la surcouche et l'état. Activé, il choisit aussi la qualité envoyée : il attend avant de laisser remonter après une baisse, et descend d'avance quand le débit ne suffit plus, pendant que le lecteur a encore de l'avance. Descendre à la demande du lecteur reste toujours immédiat ; jamais deux encodages pour une lecture.": "The server measures how long each segment takes to reach the player, from the start of its sending to the request of the next one (the real bitrate, network, proxy and VPN included, without downloading anything extra), and works out the player's lead from the rhythm of its requests: always, for the overlay and the status. When enabled, it also chooses the quality sent: it waits before going back up after a drop, and steps down ahead when the bitrate no longer suffices, while the player still has some buffer. Stepping down at the player's request is always immediate; never two encodings for one playback."
+  "Le serveur mesure le temps que met chaque segment à arriver au lecteur, du début de son envoi à la demande du suivant (le débit réel, réseau, proxy et VPN compris, sans rien télécharger en plus), et déduit l'avance du lecteur du rythme de ses demandes : toujours, pour la surcouche et l'état. Activé, il choisit aussi la qualité envoyée : il attend avant de laisser remonter après une baisse, et descend d'avance quand le débit ne suffit plus, pendant que le lecteur a encore de l'avance. Descendre à la demande du lecteur reste toujours immédiat ; jamais deux encodages pour une lecture.": "The server measures how long each segment takes to reach the player, from the start of its sending to the request of the next one (the real bitrate, network, proxy and VPN included, without downloading anything extra), and works out the player's lead from the rhythm of its requests: always, for the overlay and the status. When enabled, it also chooses the quality sent: it waits before going back up after a drop, and steps down ahead when the bitrate no longer suffices, while the player still has some buffer. Stepping down at the player's request is always immediate; never two encodings for one playback.",
+  "qualité de départ": "starting quality",
+  "Qualité servie par le serveur": "Quality served by the server",
+  "Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL, et pour qui passe par un VPN (Jellyfin voit alors une adresse locale, même depuis un partage de connexion). Par défaut : hors du réseau local.": "The local network is almost always enough; “all” helps with weak Wi-Fi or powerline, and for anyone coming through a VPN (Jellyfin then sees a local address, even from a phone hotspot). Default: outside the local network.",
+  "Dernière lecture sans échelle : {0}.": "Last playback without a ladder: {0}."
 }

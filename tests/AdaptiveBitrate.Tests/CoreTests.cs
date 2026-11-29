@@ -147,18 +147,19 @@ public class AdaptiveStreamTests
     [Fact]
     public void TheAdaptiveStreamNeedsRoomInTheTranscodeFolder()
     {
-        // film de 2 h à 20 Mb/s : 18 Go ; sans suppression des segments, tout le fichier
+        // film de 2 h à 20 Mb/s : 18 Go
         long size = 18_000_000_000, rate = 20_000_000;
-        Assert.Equal(size, Policy.DiskNeeded(size, rate, false, 720));
-        // avec suppression : 12 min gardées + 2 min d'avance, 2,1 Go
-        Assert.Equal(rate / 8 * 840, Policy.DiskNeeded(size, rate, true, 720));
-        Assert.False(Policy.EnoughDisk(3_000_000_000, size));                                // dossier de 3 Go : lecture directe gardée
-        Assert.False(Policy.EnoughDisk(2_600_000_000, Policy.DiskNeeded(size, rate, true, 720)));
-        Assert.True(Policy.EnoughDisk(3_000_000_000, Policy.DiskNeeded(size, rate, true, 300)));
-        Assert.True(Policy.EnoughDisk(-1, size));                                            // place inconnue : pas de garde-fou
-        // 3 Go libres, 12 min gardées : film à 8 Mb/s → 840 s × 1 Mo/s = 0,84 Go par lecture → 2 lectures (marge d'un quart)
-        Assert.Equal(2, Policy.Capacity(3_000_000_000, 8_000_000, 2, true, 720));
-        Assert.Equal(0, Policy.Capacity(3_000_000_000, 8_000_000, 2, false, 720));         // sans suppression : 7,2 Go chacune
+        Assert.Equal(size, Policy.DiskNeeded(size, rate, false, 720, true, 180));          // sans suppression : tout le fichier
+        Assert.Equal(size, Policy.DiskNeeded(size, rate, true, 720, false, 180));          // sans limitation : le remux file jusqu'au bout
+        // les deux : 12 min gardées + 3 min d'avance + 1 min de marge = 2,4 Go
+        Assert.Equal(rate / 8 * 960, Policy.DiskNeeded(size, rate, true, 720, true, 180));
+        Assert.False(Policy.EnoughDisk(3_000_000_000, size));                              // dossier de 3 Go : lecture directe gardée
+        Assert.False(Policy.EnoughDisk(3_000_000_000, Policy.DiskNeeded(size, rate, true, 720, true, 180)));
+        Assert.True(Policy.EnoughDisk(3_000_000_000, Policy.DiskNeeded(size, rate, true, 300, true, 60)));
+        Assert.True(Policy.EnoughDisk(-1, size));                                          // place inconnue : pas de garde-fou
+        // 3 Go libres, 12 min gardées, 3 min d'avance : film à 8 Mb/s → 960 s × 1 Mo/s = 0,96 Go par lecture → 2 lectures
+        Assert.Equal(2, Policy.Capacity(3_000_000_000, 8_000_000, 2, true, 720, true, 180));
+        Assert.Equal(0, Policy.Capacity(3_000_000_000, 8_000_000, 2, true, 720, false, 180));   // sans limitation : 7,2 Go chacune
     }
 }
 

@@ -46,7 +46,7 @@
                                     <option value="Remote" data-t="hors du réseau local">hors du réseau local</option>
                                     <option value="All" data-t="tous (réseau local compris)">tous (réseau local compris)</option>
                                 </select>
-                                <div class="fieldDescription" data-t="Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL. Par défaut : hors du réseau local.">Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL. Par défaut : hors du réseau local.</div>
+                                <div class="fieldDescription" data-t="Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL, et pour qui passe par un VPN (Jellyfin voit alors une adresse locale, même depuis un partage de connexion). Par défaut : hors du réseau local.">Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL, et pour qui passe par un VPN (Jellyfin voit alors une adresse locale, même depuis un partage de connexion). Par défaut : hors du réseau local.</div>
                             </div>
                             <div class="inputContainer" data-key="MaxRungs">
                                 <label class="inputLabel" for="abrMaxRungs" data-t="Qualités plus basses proposées">Qualités plus basses proposées</label>
@@ -106,7 +106,7 @@
                             </div>
                             <div class="inputContainer" data-key="MinSamples">
                                 <label class="inputLabel" for="abrMinSamples" data-t="Segments mesurés avant de décider">Segments mesurés avant de décider</label>
-                                <input is="emby-input" type="number" id="abrMinSamples" min="0" max="10" step="1">
+                                <input is="emby-input" type="number" id="abrMinSamples" min="0" max="6" step="1">
                                 <div class="fieldDescription" data-t="Aucune décision du serveur sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.">Aucune décision du serveur sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.</div>
                             </div>
                         </div>
@@ -250,6 +250,11 @@
                             line.textContent = s.tested ? trf('Jellyfin {0} : testé.', s.jellyfin) : trf('Jellyfin {0} : pas encore testé avec ce plugin.', s.jellyfin);
                         }
                         h.appendChild(line);
+                        if (s.lastSkip) {
+                            var sk = document.createElement('div');
+                            sk.textContent = trf('Dernière lecture sans échelle : {0}.', s.lastSkip);
+                            h.appendChild(sk);
+                        }
                         if (typeof s.startup === 'number') {
                             var st = document.createElement('div');
                             st.textContent = trf('Démarrage d\'un encodage sur ce serveur : {0} s (mesuré aux changements de qualité).', num(s.startup, 1));
@@ -269,7 +274,7 @@
                                     e.capacity.map(function (x) { return trf('{0} à {1} Mb/s', x.streams, x.mbps); }).join(' · '));
                                 h.appendChild(cap);
                             }
-                            if (typeof e.transcodeFreeMb === 'number' && (!e.segmentDeletion || e.diskRefusal)) {
+                            if (typeof e.transcodeFreeMb === 'number' && (!e.segmentDeletion || !e.throttling || e.diskRefusal)) {
                                 var dk = document.createElement('div');
                                 dk.className = 'abr-warn';
                                 dk.textContent = (e.diskRefusal ? tr('Lecture directe gardée faute de place pour les transcodages.') + ' ' : '')
@@ -293,7 +298,7 @@
                         s.sessions.forEach(function (x) {
                             var r = t.insertRow();
                             cell(r, x.title); cell(r, x.client); cell(r, x.offered); cell(r, x.down); cell(r, x.up);
-                            cell(r, x.steps.map(function (p) { return p.kbps > 0 ? p.kbps : tr('origine'); }).join(' → '));
+                            cell(r, x.steps.map(function (p) { return p.kbps > 0 ? p.kbps : '—'; }).join(' → '));
                             cell(r, x.server && x.server.rateKbps !== null ? trf('{0} kb/s, {1} remontées retenues, {2} descentes anticipées', x.server.rateKbps, x.server.held, x.server.anticipated) + (x.server.pilotable === false ? ' · ' + tr('segments fMP4 : le serveur mesure sans piloter') : '') : '—');
                             cell(r, x.server ? trf('marge {0} · écart {1} s · {2} segments', num(x.server.margin, 2), num(x.server.minChange, 1), x.server.minSamples) : '—');
                         });
@@ -318,7 +323,7 @@
                         c.Enabled = $('abrEnabled').checked;
                         c.Scope = $('abrScope').value;
                         c.MaxRungs = parseInt($('abrMaxRungs').value, 10) || 0;
-                        c.Step = parseFloat(String($('abrStep').value).replace(',', '.')) || 0.6;
+                        c.Step = parseFloat(String($('abrStep').value).replace(',', '.')) || 0.5;
                         c.MinBitrateKbps = parseInt($('abrMinBitrateKbps').value, 10) || 700;
                         c.RungsAbove = parseInt($('abrRungsAbove').value, 10) || 0;
                         c.AboveCapKbps = parseInt($('abrAboveCapKbps').value, 10) || 0;

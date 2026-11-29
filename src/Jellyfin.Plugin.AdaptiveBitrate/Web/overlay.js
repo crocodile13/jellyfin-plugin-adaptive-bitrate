@@ -47,9 +47,11 @@
     }
 
     function state() {
-        var lists = entries.filter(function (e) { return e.playlist; });
         var segs = entries.filter(function (e) { return !e.playlist && e.size > 0; });
-        var cur = lists.length ? lists[lists.length - 1].url : null;
+        // qualité en cours : la dernière requête qui la porte (les segments la portent aussi ; en VOD, hls.js ne recharge
+        // pas la playlist d'une qualité déjà connue)
+        var withRate = entries.filter(function (e) { return param(e.url, 'VideoBitrate') !== null; });
+        var cur = withRate.length ? withRate[withRate.length - 1].url : null;
         var rate = function (e) { return e.size * 8 / (e.ms / 1000) / 1e6; };
         var last5 = segs.slice(-5);
         return {
@@ -117,18 +119,18 @@
             line(body, tr('Flux'), tr('pas de flux HLS (lecture directe, ou flux sans échelle)'));
         } else {
             var offers = info && info.offers ? info.offers : [];
-            var curLabel = s.copy && !(s.kbps > 0 && offers.length && s.kbps * 1000 < offers[0].kbps * 1000 * 0.95)
-                ? tr('origine (vidéo copiée)') : trf('{0} Mb/s', num((s.kbps || 0) / 1000, 2));
+            // la qualité proposée la plus proche (BANDWIDTH compte aussi le son) ; copie permise : la qualité de départ
             var idx = -1;
-            offers.forEach(function (o, i) { if (idx < 0 && s.kbps > 0 && Math.abs(o.kbps - s.kbps) / o.kbps < 0.25) { idx = i; } });
-            if (s.copy && idx < 0 && offers.length) { idx = 0; }
+            offers.forEach(function (o, i) { if (s.kbps > 0 && o.kbps >= s.kbps * 0.9 && (idx < 0 || o.kbps < offers[idx].kbps)) { idx = i; } });
+            if (s.copy && offers.length) { idx = 0; }
+            var curLabel = s.copy ? tr('qualité de départ') : trf('{0} Mb/s', num((s.kbps || 0) / 1000, 2));
             line(body, tr('Qualité téléchargée'), curLabel + (idx >= 0 ? ' · ' + trf('{0} sur {1}', idx + 1, offers.length) + (offers[idx].resolution ? ' · ' + offers[idx].resolution : '') : ''));
             line(body, tr('Débit reçu'), s.lastRate === null ? '—' : trf('{0} Mb/s (dernier segment) · {1} Mb/s (5 derniers)', num(s.lastRate, 2), num(s.avgRate, 2)));
             if (offers.length) { line(body, tr('Qualités proposées'), offers.map(function (o) { return num(o.kbps / 1000, 2); }).join(' · ') + ' Mb/s'); }
             if (info && info.steps && info.steps.length) {
                 var steps = info.steps.slice(-5).map(function (p) {
                     var t = new Date(p.at);
-                    return t.toLocaleTimeString() + ' → ' + (p.kbps > 0 ? num(p.kbps / 1000, 2) : tr('origine'));
+                    return t.toLocaleTimeString() + ' → ' + (p.kbps > 0 ? num(p.kbps / 1000, 2) + ' Mb/s' : '—');
                 });
                 line(body, trf('Changements ({0} descentes, {1} montées)', info.down, info.up), steps.join(' ; '));
             }
@@ -139,6 +141,9 @@
                 + (m.lead === null ? '' : ' · ' + trf('avance du lecteur {0} s', num(m.lead, 1))));
             if (typeof m.encoderWait === 'number' && m.encoderWait >= 0.05) {
                 line(body, tr('Encodage'), trf('{0} s d\'attente par segment de {1} s', num(m.encoderWait, 2), num(m.segment, 1)));
+            }
+            if (typeof m.served === 'number' && offers[m.served] && m.served !== idx && idx >= 0) {
+                line(body, tr('Qualité servie par le serveur'), trf('{0} sur {1}', m.served + 1, offers.length) + (offers[m.served].resolution ? ' · ' + offers[m.served].resolution : ''));
             }
             if (m.pilotable === false) { line(body, tr('Décisions du serveur'), tr('segments fMP4 : le serveur mesure sans piloter')); }
             if (typeof m.margin === 'number') {
