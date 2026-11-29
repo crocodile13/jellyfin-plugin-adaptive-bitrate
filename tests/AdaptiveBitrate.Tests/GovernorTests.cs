@@ -34,43 +34,44 @@ public class GovernorTests
         int seg = 0;
         double t = Step(g, 0, ref seg, 0, 20, off, out var d);
         Assert.Equal(new Decision(0, Verdict.AsRequested), d);
-        Assert.Null(g.Rate);                                                        // livraison pas encore close
+        Assert.Null(g.Floor);                                                       // livraison pas encore close
         Assert.Equal(new Decision(3, Verdict.AsRequested), g.Decide(3, seg, 4, t, off));
-        Assert.InRange(g.Rate!.Value, 19.9e6, 20.1e6);                              // le temps de livraison, pas d'envoi
+        Assert.InRange(g.Floor!.Value, 19.9e6, 20.1e6);                             // le temps de livraison, pas d'envoi
+        Assert.Null(g.Rate);                                                        // livrée plus vite que la vidéo : un minimum
         Assert.Equal(new Decision(0, Verdict.AsRequested), g.Decide(0, seg + 1, 4, t + 1, off));
     }
 
     [Fact]
-    public void TheRateIsTheDeliveryTimeAndAPlayerWaitingWithAFullBufferIsNotAMeasure()
+    public void ADeliveryFasterThanTheVideoIsOnlyAMinimumAndAPauseIsNotAMeasure()
     {
         var off = new GovernorOptions();
         var g = new Governor(Ladder);
         int seg = 0;
         double t = 0;
-        // 1,6 Mb/s, qualité à 0,9 : le lecteur télécharge sans arrêt, son avance grandit
+        // 1,6 Mb/s, qualité à 0,9 : le lien suit ; la livraison compte aussi le rythme du lecteur : un minimum
         for (int i = 0; i < 6; i++) { t = Step(g, 4, ref seg, t, 1.6, off, out _); }
         g.Decide(4, seg, 4, t, off);
-        Assert.InRange(g.Rate!.Value, 1.59e6, 1.61e6);
-        Assert.True(g.Lead > 8);
-        // tampon plein : une demande toutes les 4 s ; ces attentes ne disent rien du réseau
-        int samples = g.Samples;
+        Assert.InRange(g.Floor!.Value, 1.59e6, 1.61e6);
+        Assert.Null(g.Rate);
+        Assert.Equal(0, g.Samples);
+        // tampon plein : une demande toutes les 4 s ; le minimum ne baisse pas pour autant
         g.Sending(seg, Bytes(4), t, t, 1.2);                                           // 1,2 s d'attente de l'encodeur
         for (int i = 0; i < 3; i++) { t += 4; seg++; g.Decide(4, seg, 4, t, off); g.Sending(seg, Bytes(4), t, t, 1.2); }
-        Assert.Equal(samples, g.Samples);
-        Assert.Equal(3, g.Bounds);
-        Assert.InRange(g.Rate!.Value, 1.59e6, 1.61e6);
+        Assert.InRange(g.Floor!.Value, 1.59e6, 1.61e6);
+        Assert.Null(g.Rate);
         Assert.InRange(g.EncoderLoad!.Value, 0.29, 0.31);                           // 1,2 s par segment de 4 s
-        // longue pause de la lecture : pas une mesure non plus
+        // longue pause de la lecture : écartée
         g.Decide(4, seg + 1, 4, t + 120, off);
-        Assert.Equal(samples, g.Samples);
-        // un segment sauté : un trou dans le flux
+        Assert.Equal("pause", g.Deliveries.Last().Kind);
+        Assert.Null(g.Rate);
+        // un saut en avant (recherche, ou segment manquant)
         Assert.Equal(0, g.Jumps);
         g.Decide(4, seg + 5, 4, t + 121, off);
         Assert.Equal(1, g.Jumps);
     }
 
     [Fact]
-    public void ADeliveryAboutAsLongAsTheSegmentOnlyRaisesTheEstimateAndASlowOneLowersIt()
+    public void TheLinksRateIsKnownOnlyWhileItHoldsTheDeliveriesBack()
     {
         var off = new GovernorOptions();
         var g = new Governor(Ladder);
@@ -78,14 +79,18 @@ public class GovernorTests
         double t = 0;
         for (int i = 0; i < 3; i++) { t = Step(g, 2, ref seg, t, 50, off, out _); }           // réseau libre : 50 Mb/s
         g.Decide(2, seg, 4, t, off);
-        Assert.InRange(g.Rate!.Value, 49e6, 51e6);
-        // le lecteur n'avance plus qu'au rythme de la vidéo (tampon plein, ou réseau tout juste suffisant) : borne basse
+        Assert.InRange(g.Floor!.Value, 49e6, 51e6);
+        // le lecteur n'avance plus qu'au rythme de la vidéo : toujours rien qui dise que le lien freine
         for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, t, 0); t += 4; g.Decide(2, seg, 4, t, off); }
-        Assert.InRange(g.Rate!.Value, 49e6, 51e6);
-        Assert.Equal(new[] { "borne", "borne", "borne" }, g.Deliveries.TakeLast(3).Select(x => x.Kind));
-        // réseau à 1,6 Mb/s, avance du lecteur faible : chaque segment met 6,25 s, l'estimation tombe
+        Assert.Null(g.Rate);
+        Assert.Equal(new[] { "minimum", "minimum", "minimum" }, g.Deliveries.TakeLast(3).Select(x => x.Kind));
+        // réseau à 1,6 Mb/s : chaque segment met 6,25 s pour 4 s de vidéo, le lien freine : son débit
         for (int i = 0; i < 3; i++) { g.Sending(seg++, Bytes(2), t, t, 0); t += Bytes(2) * 8 / 1.6e6; g.Decide(2, seg, 4, t, off); }
         Assert.InRange(g.Rate!.Value, 1.55e6, 1.65e6);
+        // le réseau revient : plus de débit du lien, le minimum suffit
+        t = Step(g, 2, ref seg, t, 50, off, out _);
+        g.Decide(2, seg, 4, t, off);
+        Assert.Null(g.Rate);
     }
 
     [Fact]
@@ -115,7 +120,7 @@ public class GovernorTests
         g.Decide(0, 1, 4, 80, off);
         Assert.True(g.Rate is double, string.Join(";", g.Deliveries) + " samples " + g.Samples);
         Assert.InRange(g.Rate!.Value, 0.39e6, 0.42e6);
-        Assert.Equal("mesure", g.Deliveries.Last().Kind);
+        Assert.Equal("lien", g.Deliveries.Last().Kind);
         // la même durée, écriture immédiate : lecture en pause, écartée
         g.Sending(1, Bytes(0), 80, 80, 0);
         g.Decide(0, 2, 4, 160, off);
@@ -136,7 +141,7 @@ public class GovernorTests
         double t = 0;
         for (int i = 0; i < 6; i++) { t = Step(g, 2, ref seg, t, 50, off, out _); }           // 50 Mb/s, l'avance grandit
         g.Decide(2, seg, 4, t, off);
-        Assert.InRange(g.Rate!.Value, 49e6, 51e6);
+        Assert.InRange(g.Floor!.Value, 49e6, 51e6);
         // le lien tombe à 0,9 × le débit de la marche : chaque segment met 4,4 s, l'avance fond de 0,4 s par segment
         double slow = Ladder[2] * 0.9;
         for (int i = 0; i < 8; i++) { g.Sending(seg, Bytes(2), t, t, 0); t += Bytes(2) * 8 / slow; g.Decide(2, ++seg, 4, t, off); }
@@ -265,10 +270,10 @@ public class GovernorTests
         Assert.Equal(1, h.MinSamplesFor(auto));
         // connexion régulière : petite marge ; connexion irrégulière : grande marge
         var steady = new Governor(Ladder);
-        Deliver(steady, new[] { 0.5, 0.5, 0.5, 0.5, 0.5, 0.5 });
+        Deliver(steady, new[] { 5.0, 5.0, 5.0, 5.0, 5.0, 5.0 });                 // lien qui freine, régulier
         Assert.InRange(steady.MarginFor(auto), 1.09, 1.11);
         var k = new Governor(Ladder);
-        Deliver(k, new[] { 0.2, 0.9, 0.3, 1.2, 0.25, 0.8 });
+        Deliver(k, new[] { 4.0, 12, 5, 16, 4.5, 11 });                           // lien qui freine, irrégulier
         Assert.InRange(k.MarginFor(auto), 1.5, 2.0);
         // une valeur réglée l'emporte
         Assert.Equal(1.6, g.MarginFor(new GovernorOptions { Margin = 1.6 }));

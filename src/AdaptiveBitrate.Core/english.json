@@ -70,7 +70,6 @@
   "transcodage vidéo interdit au compte": "video transcoding not allowed for the account",
   "{0} Mb/s": "{0} Mb/s",
   "{0} Mb/s (dernier segment) · {1} Mb/s (5 derniers)": "{0} Mb/s (last segment) · {1} Mb/s (last 5)",
-  "{0} kb/s, {1} remontées retenues, {2} descentes anticipées": "{0} kb/s, {1} rises held, {2} drops anticipated",
   "{0} remontées retenues, {1} descentes anticipées": "{0} rises held, {1} drops anticipated",
   "{0} s d'avance": "{0} s ahead",
   "{0} sur {1}": "{0} of {1}",
@@ -85,7 +84,6 @@
   "Réglages appliqués": "Applied settings",
   "marge {0} · écart {1} s · {2} segments": "margin {0} · gap {1} s · {2} segments",
   "démarrage d'un encodage {0} s": "encoder start {0} s",
-  "{0} Mb/s livrés au lecteur": "{0} Mb/s delivered to the player",
   "Encodage": "Encoding",
   "{0} s d'attente par segment de {1} s": "{0} s wait per {1} s segment",
   "Encodage de Jellyfin : accélération matérielle {0}": "Jellyfin encoding: hardware acceleration {0}",
@@ -112,5 +110,9 @@
   "qualité de départ": "starting quality",
   "Qualité servie par le serveur": "Quality served by the server",
   "Le réseau local suffit presque toujours ; « tous » aide avec un Wi-Fi faible ou du CPL, et pour qui passe par un VPN (Jellyfin voit alors une adresse locale, même depuis un partage de connexion). Par défaut : hors du réseau local.": "The local network is almost always enough; “all” helps with weak Wi-Fi or powerline, and for anyone coming through a VPN (Jellyfin then sees a local address, even from a phone hotspot). Default: outside the local network.",
-  "Dernière lecture sans échelle : {0}.": "Last playback without a ladder: {0}."
+  "Dernière lecture sans échelle : {0}.": "Last playback without a ladder: {0}.",
+  "le lien freine : {0} Mb/s": "the link holds back: {0} Mb/s",
+  "le lien suit : au moins {0} Mb/s": "the link keeps up: at least {0} Mb/s",
+  "le lien freine : {0} kb/s": "the link holds back: {0} kb/s",
+  "le lien suit : au moins {0} kb/s": "the link keeps up: at least {0} kb/s"
 }
