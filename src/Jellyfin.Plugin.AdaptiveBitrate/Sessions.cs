@@ -91,6 +91,16 @@ public sealed class Sessions
         }
     }
 
+    /// <summary>Lectures actives : une demande de segment depuis moins de <paramref name="within"/>.</summary>
+    public int Active(TimeSpan within)
+    {
+        var since = DateTime.UtcNow - within;
+        lock (_lock)
+        {
+            return _all.Values.Count(s => s.Touched >= since);
+        }
+    }
+
     /// <summary>La lecture, ou null.</summary>
     public Session? Get(string? id)
     {

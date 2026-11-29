@@ -6,7 +6,11 @@ using Jellyfin.Data;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
+using Microsoft.Extensions.Logging;
+using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 
@@ -25,12 +29,20 @@ public sealed class PlaybackInfoFilter : IAsyncActionFilter, IOrderedFilter
     private readonly IUserManager _users;
     private readonly INetworkManager _network;
     private readonly ILibraryManager _library;
+    private readonly IMediaSourceManager _sources;
+    private readonly IServerConfigurationManager _config;
+    private readonly ILogger<PlaybackInfoFilter> _logger;
+    private readonly Sessions _sessions;
 
-    public PlaybackInfoFilter(IUserManager users, INetworkManager network, ILibraryManager library)
+    public PlaybackInfoFilter(IUserManager users, INetworkManager network, ILibraryManager library, IMediaSourceManager sources, IServerConfigurationManager config, Sessions sessions, ILogger<PlaybackInfoFilter> logger)
     {
+        _sessions = sessions;
+        _config = config;
+        _logger = logger;
         _users = users;
         _network = network;
         _library = library;
+        _sources = sources;
     }
 
     /// <inheritdoc />
@@ -40,7 +52,7 @@ public sealed class PlaybackInfoFilter : IAsyncActionFilter, IOrderedFilter
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         if (context.ActionDescriptor is ControllerActionDescriptor d && d.ControllerName == "MediaInfo" && d.ActionName == "GetPostedPlaybackInfo"
-            && Plugin.Instance?.Configuration is { PreferAdaptive: true } cfg
+            && Plugin.Instance?.Configuration is { } cfg && cfg.AdaptiveStream != AdaptiveStream.Off
             && d.MethodInfo.GetParameters().Any(p => p.Name == "enableDirectPlay")
             && context.ActionArguments.TryGetValue("itemId", out var id) && id is Guid itemId && _library.GetItemById(itemId) is Video
             && !(context.ActionArguments.TryGetValue("liveStreamId", out var live) && live is string { Length: > 0 }))
@@ -50,12 +62,69 @@ public sealed class PlaybackInfoFilter : IAsyncActionFilter, IOrderedFilter
             var user = Guid.TryParse(http.User.FindFirst("Jellyfin-UserId")?.Value, out var g) ? _users.GetUserById(g) : null;
             bool transcode = user is not null && user.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableVideoPlaybackTranscoding);
             var request = new PlaybackRequest(local, false, http.User.FindFirst("Jellyfin-Client")?.Value, transcode);
-            if (Policy.Skip(cfg.Enabled, cfg.Scope, Policy.ParseClients(cfg.ExcludedClients), request) is null)
+            var source = Source(itemId);
+            long bitrate = source?.Bitrate ?? 0;
+            if (Policy.Skip(cfg.Enabled, cfg.Scope, Policy.ParseClients(cfg.ExcludedClients), request) is null
+                && Policy.PreferAdaptive(cfg.AdaptiveStream, bitrate, PlayerMax(context), cfg.DirectHeadroom))
             {
-                context.ActionArguments["enableDirectPlay"] = false;
+                // place pour les segments : sinon la lecture directe reste (un dossier des transcodages plein casse la lecture)
+                var e = _config.GetEncodingOptions();
+                long need = Policy.DiskNeeded(source?.Size ?? 0, bitrate, e.EnableSegmentDeletion, e.SegmentKeepSeconds);
+                long free = TranscodeFree(_config);
+                // les autres lectures en cours écrivent au même endroit : chacune compte pour autant
+                int others = _sessions.Active(TimeSpan.FromMinutes(2));
+                if (Policy.EnoughDisk(free, need * (1 + others)))
+                {
+                    context.ActionArguments["enableDirectPlay"] = false;
+                }
+                else
+                {
+                    LastDiskRefusal = DateTime.UtcNow;
+                    _logger.LogWarning("Adaptive Bitrate: direct play kept, the transcode folder has {Free} MB free and the adaptive stream needs about {Need} MB (enable segment deletion in Jellyfin's transcoding settings)", free / 1_000_000, need / 1_000_000);
+                }
             }
         }
 
         await next().ConfigureAwait(false);
+    }
+
+    /// <summary>Dernière fois que la lecture directe a été gardée faute de place pour les transcodages (page : alerte).</summary>
+    public static DateTime? LastDiskRefusal { get; private set; }
+
+    /// <summary>Place libre du dossier des transcodages (octets ; -1 = inconnue).</summary>
+    public static long TranscodeFree(IServerConfigurationManager config)
+    {
+        try
+        {
+            var path = config.GetTranscodePath();
+            return string.IsNullOrEmpty(path) ? -1 : new System.IO.DriveInfo(System.IO.Path.GetFullPath(path)).AvailableFreeSpace;
+        }
+        catch (Exception)
+        {
+            return -1;   // inconnue : pas de garde-fou plutôt qu'une lecture refusée
+        }
+    }
+
+    /// <summary>Source principale de la vidéo, ou null.</summary>
+    private MediaBrowser.Model.Dto.MediaSourceInfo? Source(Guid itemId)
+        => _library.GetItemById(itemId) is BaseItem item ? _sources.GetStaticMediaSources(item, false).FirstOrDefault() : null;
+
+    /// <summary>Débit maximal annoncé par le lecteur : paramètre de la requête, sinon champ du corps (comme Jellyfin).</summary>
+    private static long? PlayerMax(ActionExecutingContext context)
+    {
+        if (context.ActionArguments.TryGetValue("maxStreamingBitrate", out var q) && q is int v && v > 0)
+        {
+            return v;
+        }
+
+        try
+        {
+            var body = context.ActionArguments.Values.FirstOrDefault(x => x?.GetType().Name == "PlaybackInfoDto");
+            return body?.GetType().GetProperty("MaxStreamingBitrate")?.GetValue(body) is int b && b > 0 ? b : null;
+        }
+        catch (Exception)
+        {
+            return null;   // forme inattendue : débit inconnu, lecture directe gardée
+        }
     }
 }

@@ -14,6 +14,19 @@ public enum Scope
     All,
 }
 
+/// <summary>Flux adaptatif à la place de la lecture directe du fichier.</summary>
+public enum AdaptiveStream
+{
+    /// <summary>Selon la marge du réseau : lecture directe si le lecteur annonce assez de débit, flux adaptatif sinon.</summary>
+    Auto,
+
+    /// <summary>Jamais : la lecture directe reste possible.</summary>
+    Off,
+
+    /// <summary>Toujours, pour les lecteurs concernés.</summary>
+    Always,
+}
+
 /// <summary>Ce que l'on sait d'une demande de lecture.</summary>
 /// <param name="IsLocal">Le lecteur est dans le réseau local (selon Jellyfin).</param>
 /// <param name="IsLiveStream">Chaîne en direct ou flux ouvert à la demande (pas d'échelle : ouvrir un flux est lent).</param>
@@ -54,6 +67,58 @@ public static class Policy
 
         return null;
     }
+
+    /// <summary>
+    /// Flux adaptatif plutôt que lecture directe ? Automatique : oui quand le débit maximal annoncé par le lecteur (son test
+    /// de débit, ou la limite réglée par l'utilisateur) n'a pas au moins <paramref name="headroom"/> fois le débit du
+    /// fichier : une baisse du réseau arrêterait l'image en lecture directe, alors que le flux adaptatif descend d'une
+    /// qualité (vidéo copiée telle quelle tant que le réseau suit). Débit annoncé ou débit du fichier inconnu : lecture
+    /// directe (rien ne dit qu'elle est en danger).
+    /// </summary>
+    /// <param name="mode">Réglage.</param>
+    /// <param name="fileBitrate">Débit du fichier (bits/s ; 0 = inconnu).</param>
+    /// <param name="playerMax">Débit maximal annoncé par le lecteur (bits/s ; null ou 0 = inconnu).</param>
+    /// <param name="headroom">Marge exigée pour garder la lecture directe (borné entre 1 et 10).</param>
+    public static bool PreferAdaptive(AdaptiveStream mode, long fileBitrate, long? playerMax, double headroom)
+    {
+        if (mode != AdaptiveStream.Auto)
+        {
+            return mode == AdaptiveStream.Always;
+        }
+
+        double h = double.IsFinite(headroom) ? Math.Clamp(headroom, 1, 10) : 2;
+        return fileBitrate > 0 && playerMax is > 0 && playerMax.Value < fileBitrate * h;
+    }
+
+    /// <summary>
+    /// Place disque que demande le flux adaptatif d'une lecture dans le dossier des transcodages (octets). Avec la vidéo
+    /// copiée en tête, Jellyfin y écrit la vidéo d'origine : sans suppression des segments, tout reste jusqu'à la fin de la
+    /// lecture (et sans limitation, le remux file à toute vitesse) : la taille du fichier. Avec suppression : les segments
+    /// gardés (SegmentKeepSeconds) plus deux minutes d'avance, au débit du fichier.
+    /// </summary>
+    public static long DiskNeeded(long fileBytes, long fileBitrate, bool segmentDeletion, int keepSeconds)
+    {
+        long window = fileBitrate / 8 * (Math.Max(0, keepSeconds) + 120);
+        if (segmentDeletion && window > 0)
+        {
+            return fileBytes > 0 ? Math.Min(fileBytes, window) : window;
+        }
+
+        return fileBytes > 0 ? fileBytes : window;
+    }
+
+    /// <summary>
+    /// Lectures simultanées en flux adaptatif que la place libre permet, pour un film de <paramref name="hours"/> heures à
+    /// <paramref name="bitrate"/> bits/s (page : capacité).
+    /// </summary>
+    public static long Capacity(long freeBytes, long bitrate, double hours, bool segmentDeletion, int keepSeconds)
+    {
+        long need = DiskNeeded((long)(bitrate / 8.0 * hours * 3600), bitrate, segmentDeletion, keepSeconds);
+        return freeBytes <= 0 || need <= 0 ? 0 : freeBytes * 3 / 4 / need;
+    }
+
+    /// <summary>Assez de place libre pour le flux adaptatif (marge d'un tiers : d'autres lectures écrivent au même endroit).</summary>
+    public static bool EnoughDisk(long freeBytes, long neededBytes) => freeBytes < 0 || neededBytes <= 0 || freeBytes >= neededBytes * 4 / 3;
 
     /// <summary>Liste d'applications saisie (une par ligne ou séparées par des virgules), nettoyée.</summary>
     public static List<string> ParseClients(string? text)

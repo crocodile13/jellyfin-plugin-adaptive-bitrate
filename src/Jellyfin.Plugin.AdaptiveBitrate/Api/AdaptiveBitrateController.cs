@@ -45,6 +45,10 @@ public sealed class AdaptiveBitrateController : ControllerBase
             {
                 hardware = e.HardwareAccelerationType.ToString(), throttling = e.EnableThrottling, throttleDelay = e.ThrottleDelaySeconds,
                 segmentDeletion = e.EnableSegmentDeletion, segmentKeep = e.SegmentKeepSeconds,
+                transcodeFreeMb = PlaybackInfoFilter.TranscodeFree(_config) is var f && f >= 0 ? f / 1_000_000 : (long?)null,
+                diskRefusal = PlaybackInfoFilter.LastDiskRefusal,
+                // lectures simultanées possibles en flux adaptatif (film de 2 h), à quelques débits courants
+                capacity = new[] { 8, 20, 40 }.Select(m => new { mbps = m, streams = Policy.Capacity(PlaybackInfoFilter.TranscodeFree(_config), m * 1_000_000L, 2, e.EnableSegmentDeletion, e.SegmentKeepSeconds) }),
             };
         }
         catch (Exception)
@@ -69,7 +73,7 @@ public sealed class AdaptiveBitrateController : ControllerBase
             {
                 rateKbps = g.Rate is double r ? (int)(r / 1000) : (int?)null, lead = g.Lead is double l ? Math.Round(l, 1) : (double?)null,
                 served = g.Current, held = g.Held, anticipated = g.Anticipated, samples = g.Samples, pilotable = s.Pilotable,
-                paced = g.Paced, skipped = g.Skipped, segment = Math.Round(g.SegmentSeconds, 1),
+                paced = g.Paced, skipped = g.Skipped, deliveries = g.Deliveries.Select(x => new { bytes = x.Bytes, seconds = x.Seconds, lead = x.Lead, kind = x.Kind }), segment = Math.Round(g.SegmentSeconds, 1),
                 encoderWait = g.EncoderLoad is double w ? Math.Round(w * g.SegmentSeconds, 2) : (double?)null,
                 // valeurs réellement appliquées (réglées, ou automatiques pour cette lecture)
                 margin = Math.Round(g.MarginFor(o), 2), minChange = Math.Round(g.MinChangeFor(o), 1), minSamples = g.MinSamplesFor(o),

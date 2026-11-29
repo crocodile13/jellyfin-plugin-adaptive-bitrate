@@ -15,11 +15,11 @@ async function test(name, fn) {
     try { await fn(); console.log('ok   ' + name); } catch (e) { failures++; console.log('ÉCHEC ' + name + '\n     ' + (e.stack || e)); }
 }
 
-const CFG = { Enabled: true, Scope: 'Remote', MaxRungs: 4, Step: 0.6, MinBitrateKbps: 700, RungsAbove: 0, AboveCapKbps: 0, PreferAdaptive: false, ExcludedClients: '', Language: 'System' };
+const CFG = { Enabled: true, Scope: 'Remote', MaxRungs: 4, Step: 0.6, MinBitrateKbps: 700, RungsAbove: 0, AboveCapKbps: 0, AdaptiveStream: 'Auto', DirectHeadroom: 2, ExcludedClients: '', Language: 'System' };
 const STATUS = { jellyfin: '12.4.0.0', tested: true, compatible: true, sessions: [
     { title: 'Film <b>gras</b>', client: 'Jellyfin Web', offered: 5, down: 2, up: 1, steps: [{ kbps: 0 }, { kbps: 2880 }, { kbps: 1728 }, { kbps: 4800 }],
       server: { rateKbps: 9100, held: 1, anticipated: 0, margin: 1.32, minChange: 7.5, minSamples: 2 } }], startup: 1.4,
-    encoding: { hardware: 'none', throttling: true, throttleDelay: 180, segmentDeletion: false, segmentKeep: 720 } };
+    encoding: { hardware: 'none', throttling: true, throttleDelay: 180, segmentDeletion: false, segmentKeep: 720, transcodeFreeMb: 2600, diskRefusal: null, capacity: [{ mbps: 8, streams: 2 }, { mbps: 20, streams: 0 }] } };
 
 async function open(cfg, opts) {
     const dom = new JSDOM('<!doctype html><html lang="' + ((opts && opts.lang) || 'fr') + '"><body>' + HTML.replace(/^[\s\S]*<body>|<\/body>[\s\S]*$/g, '') + '</body></html>',
@@ -57,6 +57,8 @@ await test('réglages lus, état et lectures récentes affichés (texte brut, ri
     assert.ok(cells.includes('9100 kb/s, 1 remontées retenues, 0 descentes anticipées'));
     assert.ok(cells.includes('marge 1,32 · écart 7,5 s · 2 segments'), 'valeurs réellement appliquées (automatiques)');
     assert.match(d.getElementById('abrHealth').textContent, /Démarrage d'un encodage sur ce serveur : 1,4 s/);
+    assert.match(d.getElementById('abrHealth').textContent, /Dossier des transcodages : 2,6 Go libres/);
+    assert.match(d.getElementById('abrHealth').textContent, /film de 2 h\) : 2 à 8 Mb\/s · 0 à 20 Mb\/s\./);
     assert.match(d.getElementById('abrHealth').textContent, /sans accélération matérielle .* · limitation de l'encodage après 180 s · segments gardés/);
 });
 
@@ -79,13 +81,13 @@ await test('enregistrer : chaque champ revient dans la configuration (nombres, a
     const { w, d, saved } = await open(CFG);
     d.getElementById('abrScope').value = 'All';
     d.getElementById('abrStep').value = '0.7';
-    d.getElementById('abrPreferAdaptive').checked = true;
+    d.getElementById('abrAdaptiveStream').value = 'Always';
     d.getElementById('abrExcludedClients').value = 'Kodi\nRoku';
     d.getElementById('abrForm').dispatchEvent(new w.Event('submit', { cancelable: true }));
     await wait(30);
     assert.equal(saved.length, 1);
-    assert.deepEqual({ Scope: saved[0].Scope, Step: saved[0].Step, PreferAdaptive: saved[0].PreferAdaptive, ExcludedClients: saved[0].ExcludedClients, MaxRungs: saved[0].MaxRungs },
-        { Scope: 'All', Step: 0.7, PreferAdaptive: true, ExcludedClients: 'Kodi\nRoku', MaxRungs: 4 });
+    assert.deepEqual({ Scope: saved[0].Scope, Step: saved[0].Step, AdaptiveStream: saved[0].AdaptiveStream, ExcludedClients: saved[0].ExcludedClients, MaxRungs: saved[0].MaxRungs },
+        { Scope: 'All', Step: 0.7, AdaptiveStream: 'Always', ExcludedClients: 'Kodi\nRoku', MaxRungs: 4 });
 });
 
 await test('en anglais : textes du serveur, rien en français', async () => {

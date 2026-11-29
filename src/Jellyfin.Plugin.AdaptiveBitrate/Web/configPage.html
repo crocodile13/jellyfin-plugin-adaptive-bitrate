@@ -114,9 +114,22 @@
 
                     <div class="abr-box">
                         <h3 data-t="Lecture directe">Lecture directe</h3>
-                        <p data-t="Un fichier lu directement n'a qu'une qualité : si le réseau faiblit, l'image s'arrête. Cette option fait passer les lecteurs concernés par le flux adaptatif ; la vidéo y est copiée telle quelle tant que le réseau suit (presque sans calcul pour le serveur), et transcodée seulement quand le lecteur descend.">Un fichier lu directement n'a qu'une qualité : si le réseau faiblit, l'image s'arrête. Cette option fait passer les lecteurs concernés par le flux adaptatif ; la vidéo y est copiée telle quelle tant que le réseau suit (presque sans calcul pour le serveur), et transcodée seulement quand le lecteur descend.</p>
+                        <p data-t="Un fichier lu directement n'a qu'une qualité : si le réseau faiblit, l'image s'arrête. Le flux adaptatif copie la vidéo telle quelle tant que le réseau suit (même image, presque sans calcul pour le serveur) et ne la transcode que quand le lecteur descend. Automatique : lecture directe quand le lecteur annonce assez de débit, flux adaptatif quand la marge est serrée.">Un fichier lu directement n'a qu'une qualité : si le réseau faiblit, l'image s'arrête. Le flux adaptatif copie la vidéo telle quelle tant que le réseau suit (même image, presque sans calcul pour le serveur) et ne la transcode que quand le lecteur descend. Automatique : lecture directe quand le lecteur annonce assez de débit, flux adaptatif quand la marge est serrée.</p>
                         <div class="abr-grid">
-                            <label class="checkboxContainer" data-key="PreferAdaptive"><input type="checkbox" is="emby-checkbox" id="abrPreferAdaptive"><span data-t="Flux adaptatif plutôt que lecture directe (expérimental)">Flux adaptatif plutôt que lecture directe (expérimental)</span></label>
+                            <div class="selectContainer" data-key="AdaptiveStream">
+                                <label class="selectLabel" for="abrAdaptiveStream" data-t="Flux adaptatif plutôt que lecture directe">Flux adaptatif plutôt que lecture directe</label>
+                                <select is="emby-select" id="abrAdaptiveStream" class="emby-select-withcolor emby-select">
+                                    <option value="Auto" data-t="automatique (selon la marge du réseau)">automatique (selon la marge du réseau)</option>
+                                    <option value="Off" data-t="jamais">jamais</option>
+                                    <option value="Always" data-t="toujours">toujours</option>
+                                </select>
+                                <div class="fieldDescription" data-t="Pour les lecteurs concernés et les vidéos seulement (la musique garde sa lecture directe). Par défaut : automatique.">Pour les lecteurs concernés et les vidéos seulement (la musique garde sa lecture directe). Par défaut : automatique.</div>
+                            </div>
+                            <div class="inputContainer" data-key="DirectHeadroom">
+                                <label class="inputLabel" for="abrDirectHeadroom" data-t="Marge qui garde la lecture directe">Marge qui garde la lecture directe</label>
+                                <input is="emby-input" type="number" id="abrDirectHeadroom" min="1" max="10" step="0.1">
+                                <div class="fieldDescription" data-t="Lecture directe si le débit annoncé par le lecteur atteint le débit du fichier fois cette marge (2 = le double) ; sinon le flux adaptatif. Débit annoncé inconnu : lecture directe. Par défaut : 2.">Lecture directe si le débit annoncé par le lecteur atteint le débit du fichier fois cette marge (2 = le double) ; sinon le flux adaptatif. Débit annoncé inconnu : lecture directe. Par défaut : 2.</div>
+                            </div>
                         </div>
                     </div>
 
@@ -179,6 +192,7 @@
 
                 // un réglage sans effet : grisé, désactivé, avec la raison (valeur gardée et enregistrée)
                 var WHY = {
+                    DirectHeadroom: function () { return $('abrAdaptiveStream').value === 'Auto' ? '' : tr('le choix n\'est pas automatique'); },
                     AboveCapKbps: function () { return (parseInt($('abrRungsAbove').value, 10) || 0) > 0 ? '' : tr('aucune qualité plus haute proposée'); },
                     HoldAfterDownSeconds: function () { return $('abrServerControl').checked ? '' : tr('le serveur ne pilote pas la qualité'); },
                     MinChangeSeconds: function () { return $('abrServerControl').checked ? '' : tr('le serveur ne pilote pas la qualité'); },
@@ -207,7 +221,8 @@
                     $('abrMinBitrateKbps').value = c.MinBitrateKbps;
                     $('abrRungsAbove').value = c.RungsAbove;
                     $('abrAboveCapKbps').value = c.AboveCapKbps;
-                    $('abrPreferAdaptive').checked = !!c.PreferAdaptive;
+                    $('abrAdaptiveStream').value = ['Auto', 'Off', 'Always'].indexOf(c.AdaptiveStream) >= 0 ? c.AdaptiveStream : ['Auto', 'Off', 'Always'][c.AdaptiveStream] || 'Auto';
+                    $('abrDirectHeadroom').value = c.DirectHeadroom || 2;
                     $('abrServerControl').checked = !!c.ServerControl;
                     $('abrHoldAfterDownSeconds').value = c.HoldAfterDownSeconds;
                     $('abrMinChangeSeconds').value = c.MinChangeSeconds;
@@ -248,6 +263,19 @@
                                 + ' · ' + (e.throttling ? trf('limitation de l\'encodage après {0} s', e.throttleDelay) : tr('sans limitation de l\'encodage'))
                                 + ' · ' + (e.segmentDeletion ? trf('segments supprimés après {0} s', e.segmentKeep) : tr('segments gardés'));
                             h.appendChild(en);
+                            if (e.capacity && e.capacity.length) {
+                                var cap = document.createElement('div');
+                                cap.textContent = trf('Lectures simultanées possibles en flux adaptatif, d\'après la place des transcodages (film de 2 h) : {0}.',
+                                    e.capacity.map(function (x) { return trf('{0} à {1} Mb/s', x.streams, x.mbps); }).join(' · '));
+                                h.appendChild(cap);
+                            }
+                            if (typeof e.transcodeFreeMb === 'number' && (!e.segmentDeletion || e.diskRefusal)) {
+                                var dk = document.createElement('div');
+                                dk.className = 'abr-warn';
+                                dk.textContent = (e.diskRefusal ? tr('Lecture directe gardée faute de place pour les transcodages.') + ' ' : '')
+                                    + trf('Dossier des transcodages : {0} Go libres ; sans suppression des segments, une lecture en flux adaptatif peut y écrire tout le fichier. Activez « Supprimer les segments » et « Limiter le transcodage » dans les réglages de transcodage de Jellyfin.', num(e.transcodeFreeMb / 1000, 1));
+                                h.appendChild(dk);
+                            }
                         }
                         var box = $('abrSessions');
                         box.textContent = '';
@@ -282,6 +310,7 @@
                 $('abrEnabled').addEventListener('change', refresh);
                 $('abrRungsAbove').addEventListener('input', refresh);
                 $('abrServerControl').addEventListener('change', refresh);
+                $('abrAdaptiveStream').addEventListener('change', refresh);
                 page.querySelector('#abrForm').addEventListener('submit', function (e) {
                     e.preventDefault();
                     Dashboard.showLoadingMsg();
@@ -293,7 +322,8 @@
                         c.MinBitrateKbps = parseInt($('abrMinBitrateKbps').value, 10) || 700;
                         c.RungsAbove = parseInt($('abrRungsAbove').value, 10) || 0;
                         c.AboveCapKbps = parseInt($('abrAboveCapKbps').value, 10) || 0;
-                        c.PreferAdaptive = $('abrPreferAdaptive').checked;
+                        c.AdaptiveStream = $('abrAdaptiveStream').value;
+                        c.DirectHeadroom = parseFloat(String($('abrDirectHeadroom').value).replace(',', '.')) || 2;
                         c.ServerControl = $('abrServerControl').checked;
                         c.HoldAfterDownSeconds = parseInt($('abrHoldAfterDownSeconds').value, 10) || 0;
                         c.MinChangeSeconds = parseInt($('abrMinChangeSeconds').value, 10) || 0;

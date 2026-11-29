@@ -127,6 +127,41 @@ public class PolicyTests
     }
 }
 
+public class AdaptiveStreamTests
+{
+    [Fact]
+    public void AutomaticKeepsDirectPlayWithEnoughMarginAndTheAdaptiveStreamWhenTight()
+    {
+        const long file = 8_000_000;
+        Assert.False(Policy.PreferAdaptive(AdaptiveStream.Auto, file, 100_000_000, 2));    // grande marge
+        Assert.True(Policy.PreferAdaptive(AdaptiveStream.Auto, file, 12_000_000, 2));      // marge serrée
+        Assert.True(Policy.PreferAdaptive(AdaptiveStream.Auto, file, 6_000_000, 2));       // sous le fichier
+        Assert.False(Policy.PreferAdaptive(AdaptiveStream.Auto, file, null, 2));           // débit annoncé inconnu
+        Assert.False(Policy.PreferAdaptive(AdaptiveStream.Auto, 0, 12_000_000, 2));        // fichier inconnu
+        Assert.False(Policy.PreferAdaptive(AdaptiveStream.Auto, file, 12_000_000, 1.2));   // marge réglée plus basse
+        Assert.True(Policy.PreferAdaptive(AdaptiveStream.Always, file, 100_000_000, 2));
+        Assert.False(Policy.PreferAdaptive(AdaptiveStream.Off, file, 1_000_000, 2));
+        Assert.Equal(AdaptiveStream.Auto, default(AdaptiveStream));                         // première valeur : le défaut
+    }
+
+    [Fact]
+    public void TheAdaptiveStreamNeedsRoomInTheTranscodeFolder()
+    {
+        // film de 2 h à 20 Mb/s : 18 Go ; sans suppression des segments, tout le fichier
+        long size = 18_000_000_000, rate = 20_000_000;
+        Assert.Equal(size, Policy.DiskNeeded(size, rate, false, 720));
+        // avec suppression : 12 min gardées + 2 min d'avance, 2,1 Go
+        Assert.Equal(rate / 8 * 840, Policy.DiskNeeded(size, rate, true, 720));
+        Assert.False(Policy.EnoughDisk(3_000_000_000, size));                                // dossier de 3 Go : lecture directe gardée
+        Assert.False(Policy.EnoughDisk(2_600_000_000, Policy.DiskNeeded(size, rate, true, 720)));
+        Assert.True(Policy.EnoughDisk(3_000_000_000, Policy.DiskNeeded(size, rate, true, 300)));
+        Assert.True(Policy.EnoughDisk(-1, size));                                            // place inconnue : pas de garde-fou
+        // 3 Go libres, 12 min gardées : film à 8 Mb/s → 840 s × 1 Mo/s = 0,84 Go par lecture → 2 lectures (marge d'un quart)
+        Assert.Equal(2, Policy.Capacity(3_000_000_000, 8_000_000, 2, true, 720));
+        Assert.Equal(0, Policy.Capacity(3_000_000_000, 8_000_000, 2, false, 720));         // sans suppression : 7,2 Go chacune
+    }
+}
+
 public class SwitchLogTests
 {
     [Fact]
