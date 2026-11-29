@@ -341,12 +341,48 @@ def offset(base, playlist: str, k: int, name: str) -> float | None:
     return None if v is None else v - sum(durs[:k])
 
 
+def frames(path: Path) -> dict:
+    """Images d'un segment, réduites à 32×18 en gris : {horodatage arrondi à 1 ms : octets}."""
+    r = subprocess.run(["docker", "exec", JF, "/usr/lib/jellyfin-ffmpeg/ffmpeg", "-hide_banner", "-copyts", "-i", "/probe/" + path.name, "-an",
+                        "-vf", "scale=32:18,format=gray,showinfo", "-f", "rawvideo", "-"], capture_output=True)
+    pts = [float(m.group(1)) for m in re.finditer(rb"\[Parsed_showinfo[^\]]*\] n:\s*\d+ pts:\s*\S+\s+pts_time:([\d.]+)", r.stderr)]
+    raw = r.stdout
+    return {round(t, 3): raw[i * 576:(i + 1) * 576] for i, t in enumerate(pts) if len(raw) >= (i + 1) * 576}
+
+
 def timeline(base, pa: str, pb: str, k: int, what: str):
-    """Deux qualités sur la même ligne de temps (un sous-titre affiché selon le temps de la vidéo reste juste après un
-    changement de qualité)."""
-    oa, ob = offset(base, pa, k, f"ta{k}.ts"), offset(base, pb, k, f"tb{k}.ts")
-    d = None if oa is None or ob is None else abs(oa - ob)
-    check(d is not None and d <= 0.1, f"{what} : même ligne de temps que les qualités transcodées ({d if d is None else round(d * 1000)} ms d'écart)")
+    """Deux qualités sur la même ligne de temps : à un même horodatage, la même image (le motif change à chaque image ;
+    un décalage d'une image se verrait). Le lecteur place images, son et sous-titres sur ces horodatages."""
+    sa = [l for l in pa.splitlines() if l and not l.startswith("#")]
+    sb = [l for l in pb.splitlines() if l and not l.startswith("#")]
+    fa, fb = PROBE / f"ta{k}.ts", PROBE / f"tb{k}.ts"
+    fa.write_bytes(http("GET", base + sa[k], raw=True, timeout=300))
+    ia = frames(fa)
+    if not ia:
+        check(False, f"{what} : images du segment {k} illisibles")
+        return
+    # segment de l'autre qualité qui contient ces horodatages (coupes différentes : copie aux images clés du fichier)
+    lo, hi = min(ia), max(ia)
+    ib = {}
+    for j in range(max(0, k - 3), min(len(sb), k + 4)):
+        fb.write_bytes(http("GET", base + sb[j], raw=True, timeout=300))
+        got = frames(fb)
+        if got and min(got) <= hi and max(got) >= lo:
+            ib.update(got)
+    common = sorted(set(ia) & set(ib))
+    if not check(len(common) >= 10, f"{what} : {len(common)} images aux mêmes horodatages dans les deux qualités"):
+        return
+    diff = lambda x, y: sum(abs(p - q) for p, q in zip(x, y)) / len(x)
+    times = sorted(ib)
+    # pour chaque image, l'image de l'autre qualité qui lui ressemble le plus : décalage en images
+    shifts = []
+    for t in common[::max(1, len(common) // 12)]:
+        i = times.index(t)
+        near = times[max(0, i - 12):i + 13]
+        best = min(near, key=lambda u: diff(ia[t], ib[u]))
+        shifts.append(round((best - t) * 24))
+    ok = sum(1 for x in shifts if x == 0) >= len(shifts) * 0.8
+    check(ok, f"{what} : même image au même horodatage que les qualités transcodées (décalages en images : {shifts})")
 
 
 def burned(base, playlist: str, name: str, what: str):
@@ -381,9 +417,14 @@ def hls_subtitles(base, master_text: str, pa: str, pb: str, what: str):
     m = re.search(r'#EXT-X-MEDIA:TYPE=SUBTITLES[^\n]*URI="([^"]+)"', master_text)
     if not check(m is not None, f"{what} : piste de sous-titres HLS dans la playlist"):
         return
-    sub_list = http("GET", base + m.group(1))
+    sub_url = urllib.parse.urljoin(base, m.group(1))
+    sub_list = http("GET", sub_url)
     first = next(l for l in sub_list.splitlines() if l and not l.startswith("#"))
-    vtt = http("GET", base + first, raw=True).decode("utf-8", "replace")
+    try:
+        vtt = http("GET", urllib.parse.urljoin(sub_url, first), raw=True).decode("utf-8", "replace")
+    except HttpError as e:
+        check(False, f"{what} : segment de sous-titres refusé par Jellyfin ({e.status})")
+        return
     tm = re.search(r"X-TIMESTAMP-MAP=([^\n]+)", vtt)
     mpegts = re.search(r"MPEGTS:(\d+)", tm.group(1)) if tm else None
     local = re.search(r"LOCAL:(\d+):(\d+):([\d.]+)", tm.group(1)) if tm else None
