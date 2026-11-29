@@ -94,20 +94,20 @@
                                 <div class="fieldDescription" data-t="Après une baisse de qualité, le temps pendant lequel la qualité ne remonte pas, même si le lecteur le demande : un réseau qui fait le yoyo ne fait pas changer l'image sans arrêt. 0 = aucune attente. Par défaut : 30.">Après une baisse de qualité, le temps pendant lequel la qualité ne remonte pas, même si le lecteur le demande : un réseau qui fait le yoyo ne fait pas changer l'image sans arrêt. 0 = aucune attente. Par défaut : 30.</div>
                             </div>
                             <div class="inputContainer" data-key="MinChangeSeconds">
-                                <label class="inputLabel" for="abrMinChangeSeconds" data-t="Écart minimal entre deux changements (s)">Écart minimal entre deux changements (s)</label>
+                                <label class="inputLabel" for="abrMinChangeSeconds" data-t="Délai minimal entre deux changements (s)">Délai minimal entre deux changements (s)</label>
                                 <input is="emby-input" type="number" id="abrMinChangeSeconds" min="0" max="300" step="1">
                                 <div class="fieldDescription" data-t="Pour les changements décidés par le serveur (remonter, descendre d'avance) ; une baisse demandée par le lecteur n'attend jamais. 0 = automatique : deux segments et demi, entre 6 et 30 s. Par défaut : 0.">Pour les changements décidés par le serveur (remonter, descendre d'avance) ; une baisse demandée par le lecteur n'attend jamais. 0 = automatique : deux segments et demi, entre 6 et 30 s. Par défaut : 0.</div>
                             </div>
-                            <label class="checkboxContainer" data-key="AnticipateDown"><input type="checkbox" is="emby-checkbox" id="abrAnticipateDown"><span data-t="Descendre d'avance quand le débit ne suffit plus">Descendre d'avance quand le débit ne suffit plus</span></label>
+                            <div data-key="AnticipateDown"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrAnticipateDown"><span data-t="Descendre d'avance quand le débit ne suffit plus">Descendre d'avance quand le débit ne suffit plus</span></label><div class="fieldDescription" data-t="Quand le lien freine et que l'avance du lecteur ne couvre plus le démarrage d'un encodage (mesuré sur ce serveur) plus le segment suivant, le serveur sert tout de suite une qualité plus basse, avant que l'image ne s'arrête. Expérimental, pas encore de gain mesuré. Par défaut : coupé.">Quand le lien freine et que l'avance du lecteur ne couvre plus le démarrage d'un encodage (mesuré sur ce serveur) plus le segment suivant, le serveur sert tout de suite une qualité plus basse, avant que l'image ne s'arrête. Expérimental, pas encore de gain mesuré. Par défaut : coupé.</div></div>
                             <div class="inputContainer" data-key="Margin">
                                 <label class="inputLabel" for="abrMargin" data-t="Marge de débit">Marge de débit</label>
                                 <input is="emby-input" type="number" id="abrMargin" min="0" max="3" step="0.05">
-                                <div class="fieldDescription" data-t="Une qualité n'est gardée ou atteinte que si le débit mesuré dépasse son débit fois cette marge (1,25 = 25 % de réserve). Plus haut : plus prudent, image un peu plus basse. 0 = automatique : selon la régularité mesurée de la connexion, entre 1,1 et 2. Par défaut : 0.">Une qualité n'est gardée ou atteinte que si le débit mesuré dépasse son débit fois cette marge (1,25 = 25 % de réserve). Plus haut : plus prudent, image un peu plus basse. 0 = automatique : selon la régularité mesurée de la connexion, entre 1,1 et 2. Par défaut : 0.</div>
+                                <div class="fieldDescription" data-t="Quand le lien freine les livraisons (le seul cas où le serveur connaît son débit), une qualité n'est gardée ou atteinte que si ce débit dépasse le sien fois cette marge (1,25 = 25 % de réserve). Plus haut : plus prudent, image un peu plus basse. 0 = automatique : selon la régularité mesurée, entre 1,1 et 2. Par défaut : 0.">Quand le lien freine les livraisons (le seul cas où le serveur connaît son débit), une qualité n'est gardée ou atteinte que si ce débit dépasse le sien fois cette marge (1,25 = 25 % de réserve). Plus haut : plus prudent, image un peu plus basse. 0 = automatique : selon la régularité mesurée, entre 1,1 et 2. Par défaut : 0.</div>
                             </div>
                             <div class="inputContainer" data-key="MinSamples">
                                 <label class="inputLabel" for="abrMinSamples" data-t="Segments mesurés avant de décider">Segments mesurés avant de décider</label>
                                 <input is="emby-input" type="number" id="abrMinSamples" min="0" max="6" step="1">
-                                <div class="fieldDescription" data-t="Aucune décision du serveur sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.">Aucune décision du serveur sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.</div>
+                                <div class="fieldDescription" data-t="Segments freinés par le lien qu'il faut avoir vus avant qu'une mesure retienne une remontée ou fasse descendre d'avance : aucune décision sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.">Segments freinés par le lien qu'il faut avoir vus avant qu'une mesure retienne une remontée ou fasse descendre d'avance : aucune décision sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.</div>
                             </div>
                         </div>
                     </div>
@@ -126,9 +126,9 @@
                                 <div class="fieldDescription" data-t="Pour les lecteurs concernés et les vidéos seulement (la musique garde sa lecture directe). Par défaut : automatique.">Pour les lecteurs concernés et les vidéos seulement (la musique garde sa lecture directe). Par défaut : automatique.</div>
                             </div>
                             <div class="inputContainer" data-key="DirectHeadroom">
-                                <label class="inputLabel" for="abrDirectHeadroom" data-t="Marge qui garde la lecture directe">Marge qui garde la lecture directe</label>
+                                <label class="inputLabel" for="abrDirectHeadroom" data-t="Lecture directe à partir de (× le débit du fichier)">Lecture directe à partir de (× le débit du fichier)</label>
                                 <input is="emby-input" type="number" id="abrDirectHeadroom" min="1" max="10" step="0.1">
-                                <div class="fieldDescription" data-t="Lecture directe si le débit annoncé par le lecteur atteint le débit du fichier fois cette marge (2 = le double) ; sinon le flux adaptatif. Débit annoncé inconnu : lecture directe. Par défaut : 2.">Lecture directe si le débit annoncé par le lecteur atteint le débit du fichier fois cette marge (2 = le double) ; sinon le flux adaptatif. Débit annoncé inconnu : lecture directe. Par défaut : 2.</div>
+                                <div class="fieldDescription" data-t="Mode automatique : lecture directe si le débit annoncé par le lecteur atteint le débit du fichier fois ce nombre (2 = le double) ; sinon le flux adaptatif. Débit annoncé inconnu : lecture directe. Par défaut : 2.">Mode automatique : lecture directe si le débit annoncé par le lecteur atteint le débit du fichier fois ce nombre (2 = le double) ; sinon le flux adaptatif. Débit annoncé inconnu : lecture directe. Par défaut : 2.</div>
                             </div>
                         </div>
                     </div>
@@ -301,7 +301,7 @@
                             cell(r, x.steps.map(function (p) { return p.kbps > 0 ? p.kbps : '—'; }).join(' → '));
                             cell(r, x.server ? (typeof x.server.rateKbps === 'number' ? trf('le lien freine : {0} kb/s', x.server.rateKbps) : typeof x.server.floorKbps === 'number' ? trf('le lien suit : au moins {0} kb/s', x.server.floorKbps) : '—')
                                 + ' · ' + trf('{0} remontées retenues, {1} descentes anticipées', x.server.held, x.server.anticipated) + (x.server.pilotable === false ? ' · ' + tr('segments fMP4 : le serveur mesure sans piloter') : '') : '—');
-                            cell(r, x.server ? trf('marge {0} · écart {1} s · {2} segments', num(x.server.margin, 2), num(x.server.minChange, 1), x.server.minSamples) : '—');
+                            cell(r, x.server ? trf('marge {0} · délai {1} s · {2} segments', num(x.server.margin, 2), num(x.server.minChange, 1), x.server.minSamples) : '—');
                         });
                         box.appendChild(t);
                     });
