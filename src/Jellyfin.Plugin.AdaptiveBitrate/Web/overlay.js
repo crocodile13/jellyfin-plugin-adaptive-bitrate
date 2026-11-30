@@ -143,15 +143,7 @@
             if (typeof m.encoderWait === 'number' && m.encoderWait >= 0.05) {
                 line(body, tr('Encodage'), trf('{0} s d\'attente par segment de {1} s', num(m.encoderWait, 2), num(m.segment, 1)));
             }
-            if (typeof m.served === 'number' && offers[m.served] && m.served !== idx && idx >= 0) {
-                line(body, tr('Qualité servie par le serveur'), trf('{0} sur {1}', m.served + 1, offers.length) + (offers[m.served].resolution ? ' · ' + offers[m.served].resolution : ''));
-            }
-            if (m.pilotable === false) { line(body, tr('Décisions du serveur'), tr('segments fMP4 : le serveur mesure sans piloter')); }
-            if (typeof m.margin === 'number') {
-                line(body, tr('Réglages appliqués'), trf('marge {0} · délai {1} s · {2} segments', num(m.margin, 2), num(m.minChange, 1), m.minSamples)
-                    + (typeof m.startup === 'number' ? ' · ' + trf('démarrage d\'un encodage {0} s', num(m.startup, 1)) : ''));
-            }
-            if (m.held || m.anticipated) { line(body, tr('Décisions du serveur'), trf('{0} remontées retenues, {1} descentes anticipées', m.held, m.anticipated)); }
+            if (typeof m.startup === 'number') { line(body, tr('Démarrage d\'un encodage'), trf('{0} s', num(m.startup, 1))); }
         }
         var ahead = 0;
         for (var i = 0; i < v.buffered.length; i++) { if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) > v.currentTime) { ahead = v.buffered.end(i) - v.currentTime; } }

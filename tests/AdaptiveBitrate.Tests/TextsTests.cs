@@ -21,7 +21,7 @@ public class TextsTests
         return d?.FullName ?? throw new InvalidOperationException("dépôt introuvable");
     }
 
-    /// <summary>Textes affichés : page de configuration (data-t, tr, trf) et raisons du moteur.</summary>
+    /// <summary>Textes affichés : page de configuration (data-t, tr, trf), raisons du moteur et de la protection du serveur.</summary>
     private static HashSet<string> Displayed()
     {
         var root = Root();
@@ -51,6 +51,12 @@ public class TextsTests
 
         var filter = File.ReadAllText(Path.Combine(root, "src", "Jellyfin.Plugin.AdaptiveBitrate", "HlsFilter.cs"));
         foreach (Match m in Regex.Matches(filter, "skip = \"([^\"]+)\";"))
+        {
+            res.Add(m.Groups[1].Value);
+        }
+
+        var guard = File.ReadAllText(Path.Combine(root, "src", "AdaptiveBitrate.Core", "Guard.cs"));
+        foreach (Match m in Regex.Matches(guard, "Admission\\.\\w+, \"([^\"]+)\"\\)"))
         {
             res.Add(m.Groups[1].Value);
         }

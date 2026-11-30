@@ -20,7 +20,7 @@ Quality that follows the network, without a cut. Jellyfin measures the connectio
 - **The player switches by itself**: hls.js in the browser, ExoPlayer on Android, AVPlayer on Apple devices. It loads and buffers the new quality *before* switching, at a segment boundary: no cut, no restart, the sound and subtitles go on.
 - **A quality nobody uses costs nothing**: it is only encoded when a player switches to it, and Jellyfin stops the previous encoding as soon as the new one starts.
 - The adaptive stream instead of direct play when the network has little margin (automatic): the video is copied as is while the network keeps up, and only transcoded when the player steps down.
-- Optional: **server control**. The server measures how long each segment takes to reach the player (from the start of its sending to the request of the next one) and can wait before letting the quality go back up after a drop (30 s by default): on a network going up and down, a quarter fewer quality changes, without more stalls (measured in the browser; off by default until checked on TV apps).
+- **The server protects itself** (on by default): when it can no longer keep up, a new playback gets Jellyfin's normal behaviour, as without the plugin. A cap on simultaneous encodes (automatic from the processor), no ladder while an encode falls behind real time, a circuit breaker after failed encodes, a short ladder when only one slot is left, disk space checked. Each measure can be turned off on its own; a playback already started is never touched. The player picks its quality; the server only measures.
 - **Diagnostic overlay** (off by default): during playback in the browser, the quality downloaded, the bitrate actually received, the buffer, the picture displayed, dropped frames and the latest changes.
 
 Every switch is checked on a real Jellyfin in CI, on the segments themselves (the next quality starts exactly where the previous one ended, on a key frame, with the same audio) and in Google Chrome with the network throttled during playback.
@@ -43,7 +43,7 @@ Every switch is checked on a real Jellyfin in CI, on the segments themselves (th
 | Minimum video bitrate | 700 kb/s | no quality below |
 | Higher qualities offered | 0 | above the starting quality, when the network improves (never beyond the file; exceeds the player's own limit) |
 | Adaptive stream instead of direct play | automatic | direct play when the player announces at least twice the file's bitrate (margin adjustable), the adaptive stream (video copied as is, transcoded only when the player steps down) when the margin is tight; direct play kept when the transcode folder lacks room. Videos only |
-| Server control | off | wait before going back up (30 s); minimum gap between changes, bitrate margin and measured segments are automatic by default (from the segment length and how steady the connection is); optional step-down ahead, timed from the encoder start measured on the server |
+| Server protection | on | cap on simultaneous encodes (0 = automatic: one per two and a half cores without hardware acceleration, none by count with it), encode falling behind, circuit breaker (3 failures in 5 min: 10 min without a ladder), short ladder near the cap, disk space; one checkbox per measure |
 | Diagnostic overlay | off | administrators only, or everyone |
 | Excluded apps | none | apps that keep Jellyfin's stream as is |
 

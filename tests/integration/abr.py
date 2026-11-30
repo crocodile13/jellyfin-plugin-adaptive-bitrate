@@ -473,6 +473,42 @@ def hls_subtitles(base, master_text: str, pa: str, pb: str, what: str):
           f"{what} : sous-titres HLS sur la ligne de temps des deux qualités (écarts {da if da is None else round(da * 1000)} et {db if db is None else round(db * 1000)} ms ; {len(cues)} lignes à leur place : {cue_ok})")
 
 
+def guard_checks(item):
+    """Protection du serveur : un encodage vidéo en cours ; plafond de 1, une nouvelle lecture reçoit la playlist de
+    Jellyfin telle quelle ; plafond de 2, une échelle courte (celle de Jellyfin et la plus basse) ; protection coupée,
+    l'échelle complète."""
+    configure(Enabled=True, Scope="All", AdaptiveStream="Off", MaxRungs=4, Protection=True, GuardEncodes=True, GuardReduce=True, MaxEncodes=0)
+    _, murl, text = master(playback(item, 6_000_000))
+    v = variants(text or "")
+    if not check(len(v) >= 3, f"protection : échelle complète au repos ({len(v)} qualités)"):
+        return
+    base = murl.split("/master.m3u8")[0] + "/"
+    low = [l for l in http("GET", base + v[-1]["uri"]).splitlines() if l and not l.startswith("#")]
+    http("GET", base + low[0], raw=True, timeout=300)   # démarre l'encodage de la qualité la plus basse
+    state = lambda: (http("GET", "/AdaptiveBitrate/Status", query={"lang": "fr"}).get("guard") or {})
+    try:
+        seen = wait("encodage vidéo vu par la protection", lambda: state() if (state().get("encodes") or 0) >= 1 else None, timeout=60, every=1)
+    except RuntimeError:
+        seen = state()
+    report["guard"] = {"repos": seen}
+    if not check((seen.get("encodes") or 0) >= 1, f"protection : l'encodage en cours est compté ({seen})"):
+        return
+    configure(MaxEncodes=1)
+    _, _, t1 = master(playback(item, 6_000_000))
+    g1 = state()
+    report["guard"]["plafond 1"] = g1
+    check(len(variants(t1 or "")) == 1, f"protection, plafond de 1 atteint : la playlist de Jellyfin telle quelle ({len(variants(t1 or ''))} qualités)")
+    check("plafond" in ((g1.get("lastLimit") or {}).get("reason") or ""), f"protection : la page dit pourquoi ({g1.get('lastLimit')})")
+    configure(MaxEncodes=2)
+    _, _, t2 = master(playback(item, 6_000_000))
+    v2 = variants(t2 or "")
+    check(len(v2) == 2 and v2[-1]["bandwidth"] == v[-1]["bandwidth"], f"protection, une place sous le plafond : deux qualités, celle de Jellyfin et la plus basse ({[x['bandwidth'] for x in v2]})")
+    configure(Protection=False)
+    _, _, t3 = master(playback(item, 6_000_000))
+    check(len(variants(t3 or "")) == len(v), f"protection coupée : l'échelle complète ({len(variants(t3 or ''))} qualités)")
+    configure(Protection=True, MaxEncodes=0)
+
+
 def formats_checks(item):
     """Formats de son et de sous-titres : son ré-encodé (AC3 5.1) ou copié (AAC mono 44,1 kHz), sous-titres du fichier
     livrés en HLS ou incrustés (SRT, ASS) : rien ne se décale ni ne coupe d'une qualité à l'autre."""
@@ -724,15 +760,10 @@ def browser_checks(item):
     configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=0, DebugOverlay="Off")
     off = browser_run(item, "sans-echelle")
     configure(MaxRungs=4)
-    # réseau qui fait le yoyo : échelle seule (le lecteur décide), puis pilotage par le serveur
-    configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=4, ServerControl=False, DebugOverlay="Off")
-    yoyo_player = browser_run(item, "yoyo-lecteur", YOYO, 110, shaped=True)
-    yoyo_player["server"] = last_session()
-    # réactivité automatique (0 = automatique : écart, marge, segments mesurés ; moment de la descente anticipée)
-    configure(ServerControl=True, HoldAfterDownSeconds=30, MinChangeSeconds=0, Margin=0, MinSamples=0, AnticipateDown=True, DebugOverlay="Admins")
-    yoyo_server = browser_run(item, "yoyo-serveur", YOYO, 110, shaped=True)
-    yoyo_server["server"] = last_session()
-    configure(ServerControl=False)
+    # réseau qui fait le yoyo : le lecteur choisit seul sa qualité, le serveur mesure
+    configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=4, DebugOverlay="Off")
+    yoyo = browser_run(item, "yoyo", YOYO, 110, shaped=True)
+    yoyo["server"] = last_session()
     # formats : son AC3 5.1 ré-encodé en AAC dans chaque qualité, sous-titres SRT du fichier (baisse du réseau)
     configure(Enabled=True, Scope="All", AdaptiveStream="Always", MaxRungs=4, DebugOverlay="Off")
     fmt = browser_run(ITEMS["formats"], "formats")
@@ -742,29 +773,21 @@ def browser_checks(item):
     check(fmt["playbackinfo"] == 0 and not fmt["video_errors"], f"formats : aucun redémarrage ni erreur ({fmt['playbackinfo']}, {fmt['video_errors']})")
     check(len([x for x in fmt["variants"][1:] if x[1] != (fmt["variants"][0][1] if fmt["variants"] else None)]) >= 1,
           f"formats : le lecteur a changé de qualité ({fmt['variants']})")
-    report["yoyo"] = {"player": {k: v for k, v in yoyo_player.items() if k != "samples"}, "server": {k: v for k, v in yoyo_server.items() if k != "samples"}}
+    report["yoyo"] = {k: v for k, v in yoyo.items() if k != "samples"}
     report["browser"] = {"with": {k: v for k, v in on.items() if k != "samples"}, "without": {k: v for k, v in off.items() if k != "samples"}}
-    (OUT / "browser.json").write_text(json.dumps({"with": on, "without": off, "yoyo_player": yoyo_player, "yoyo_server": yoyo_server}, indent=1), encoding="utf-8")
-    sp, ss = yoyo_player.get("server") or {}, yoyo_server.get("server") or {}
-    changes = lambda x: len(x.get("steps") or [])
-    check(not yoyo_server["video_errors"] and not [e for e in yoyo_server["errors"] if "recul" in e],
-          f"pilotage par le serveur : aucune erreur de lecture ({yoyo_server['video_errors']}, {yoyo_server['errors'][:2]})")
-    check(yoyo_server["playbackinfo"] == 0, "pilotage par le serveur : aucun redémarrage de la lecture")
-    sts = yoyo_server.get("subtitles") or {}
-    check(sts.get("shown", 0) >= 20 and sts.get("wrong_count", 1) == 0, f"pilotage par le serveur : sous-titres synchrones ({sts})")
-    m = ss.get("measure") or {}
-    check(m.get("pilotable") is not None, f"segments du navigateur : {'TS, le serveur pilote' if m.get('pilotable') else 'fMP4, le serveur mesure sans piloter'}")
-    check(isinstance(ss.get("startup"), (int, float)) and 0 < ss["startup"] < 30,
-          f"démarrage d'un encodage mesuré sur le serveur aux changements de qualité ({ss.get('startup')} s ; mesures {ss.get('startup_samples')})")
-    check(isinstance(m.get("margin"), (int, float)) and 1.1 <= m["margin"] <= 2.0 and 6 <= (m.get("minChange") or 0) <= 30 and 1 <= (m.get("minSamples") or 0) <= 5,
-          f"pilotage automatique : valeurs appliquées dans leurs bornes (marge {m.get('margin')}, écart {m.get('minChange')} s, {m.get('minSamples')} segments)")
-    check(changes(ss) <= changes(sp), f"pilotage par le serveur : changements de qualité {changes(ss)} contre {changes(sp)} sans")
-    check(yoyo_server["stall_s"] <= yoyo_player["stall_s"] + 2,
-          f"pilotage par le serveur : coupures {yoyo_server['stall_s']} s contre {yoyo_player['stall_s']} s sans (réseau en yoyo)")
+    (OUT / "browser.json").write_text(json.dumps({"with": on, "without": off, "yoyo": yoyo}, indent=1), encoding="utf-8")
+    sy = yoyo.get("server") or {}
+    check(not yoyo["video_errors"] and not [e for e in yoyo["errors"] if "recul" in e],
+          f"réseau en yoyo : aucune erreur de lecture ({yoyo['video_errors']}, {yoyo['errors'][:2]})")
+    check(yoyo["playbackinfo"] == 0, "réseau en yoyo : aucun redémarrage de la lecture")
+    sts = yoyo.get("subtitles") or {}
+    check(sts.get("shown", 0) >= 20 and sts.get("wrong_count", 1) == 0, f"réseau en yoyo : sous-titres synchrones ({sts})")
+    check(isinstance(sy.get("startup"), (int, float)) and 0 < sy["startup"] < 30,
+          f"démarrage d'un encodage mesuré sur le serveur aux changements de qualité ({sy.get('startup')} s ; mesures {sy.get('startup_samples')})")
     # la mesure du serveur suit le réseau réel (bridé sur l'interface de Jellyfin) : pendant les plages bridées (après
     # 8 s), proche de 1,6 Mb/s ; réseau libre revenu (après 10 s), bien au-dessus. L'ancienne mesure (temps d'envoi)
     # restait vers 1 Gb/s même bridée : ce contrôle l'aurait vue.
-    for name, run_ in (("le lecteur décide", yoyo_player), ("le serveur pilote", yoyo_server)):
+    for name, run_ in (("réseau en yoyo", yoyo),):
         trace = [x for x in run_.get("server_trace") or [] if x[1]]
         full = run_.get("server_trace") or []
         shaped = sorted(x[1] for x in trace if any(a + 8 <= x[0] < b for a, b, _ in YOYO))
@@ -777,7 +800,7 @@ def browser_checks(item):
               f"mesure du serveur ({name}) : réseau libre revenu, le lien ne freine plus ({len(slow)} relevés sur {len(free)} disent le contraire)")
         skipped = max((x[4] or 0 for x in run_.get("server_trace") or []), default=0)
         check(skipped == 0, f"flux sans rupture ({name}) : aucun saut dans les demandes de segments ({skipped})")
-    for run_ in (on, yoyo_player, yoyo_server, fmt):
+    for run_ in (on, yoyo, fmt):
         check(run_["max_hole"] <= 0.1, f"flux sans rupture ({run_['label']}) : aucun trou dans la vidéo chargée devant la lecture ({run_['max_hole']} s)")
         check(not run_["frozen_picture"], f"flux sans rupture ({run_['label']}) : l'image avance avec la lecture ({run_['frozen_picture']})")
         check(not run_["silent"], f"flux sans rupture ({run_['label']}) : le son est décodé tant que la lecture avance ({run_['silent']})")
@@ -822,15 +845,16 @@ def write_report():
         L.append(f"| Qualités demandées (s, débit) | {br['with'].get('variants')} | {br['without'].get('variants')} |")
     yo = report.get("yoyo")
     if yo:
-        L += ["", "| Réseau en yoyo (1,6 Mb/s de 25 à 45 s et de 60 à 80 s, limité sur l'interface de Jellyfin) | Le lecteur décide | Le serveur pilote |", "|---|---|---|"]
+        L += ["", "| Réseau en yoyo (1,6 Mb/s de 25 à 45 s et de 60 à 80 s, limité sur l'interface de Jellyfin) | Le lecteur choisit |", "|---|---|"]
         for k, name in (("stall_s", "Coupures (s)"), ("stalls", "Nombre de coupures"), ("playbackinfo", "Demandes de lecture"), ("position", "Position atteinte (s)"), ("video_errors", "Erreurs vidéo")):
-            L.append(f"| {name} | {yo['player'].get(k)} | {yo['server'].get(k)} |")
-        for k, name in (("steps", "Qualités servies (kb/s)"), ("measure", "Mesure du serveur (fin)")):
-            L.append(f"| {name} | {(yo['player'].get('server') or {}).get(k)} | {(yo['server'].get('server') or {}).get(k)} |")
-        for who in ("player", "server"):
-            tr_ = yo[who].get("server_trace") or []
-            L.append(f"- Mesure du serveur pendant la lecture ({'le lecteur décide' if who == 'player' else 'le serveur pilote'}) : "
-                     + " ".join(f"{t}s:{(r or 0) // 1000}Mb/s,{lead}s,q{q}" for t, r, lead, q, *_ in tr_[::2]))
+            L.append(f"| {name} | {yo.get(k)} |")
+        for k, name in (("steps", "Qualités demandées (kb/s)"), ("measure", "Mesure du serveur (fin)")):
+            L.append(f"| {name} | {(yo.get('server') or {}).get(k)} |")
+        tr_ = yo.get("server_trace") or []
+        L.append("- Mesure du serveur pendant la lecture : " + " ".join(f"{t}s:{(r or 0) // 1000}Mb/s,{lead}s,q{q}" for t, r, lead, q, *_ in tr_[::2]))
+    g = report.get("guard")
+    if g:
+        L += ["", f"**Protection du serveur** : {g}"]
     L += ["", "### " + ("Aucun problème détecté" if not problems else f"{len(problems)} problème(s)")] + [f"- {p}" for p in problems]
     (OUT / "report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     print("\n".join(L))
@@ -841,6 +865,7 @@ def run():
     try:
         item = setup()
         api_checks(item)
+        guard_checks(item)
         formats_checks(ITEMS["formats"])
         if os.environ.get("ABR_BROWSER"):
             browser_checks(item)

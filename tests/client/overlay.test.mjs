@@ -40,7 +40,7 @@ function page(opts) {
             calls.push(o.url);
             if (opts.denied) { return Promise.reject({ status: 403 }); }
             return Promise.resolve({ texts: opts.texts || {}, session: { title: '<b>x</b>', offers: OFFERS, steps: [{ at: '2026-11-27T20:00:00Z', kbps: 0 }, { at: '2026-11-27T20:00:40Z', kbps: 4300 }], down: 1, up: 0,
-                server: opts.server === undefined ? { rateKbps: 9100, lead: 14.2, held: 0, anticipated: 0, margin: 1.32, minChange: 7.5, minSamples: 2, startup: 1.4, encoderWait: 1.2, segment: 3 } : opts.server } });
+                server: opts.server === undefined ? { rateKbps: 9100, lead: 14.2, startup: 1.4, encoderWait: 1.2, segment: 3 } : opts.server } });
         },
     };
     w.eval(JS);
@@ -63,18 +63,17 @@ await test('surcouche : qualité en cours, débit reçu, qualités proposées, t
     assert.match(text, /Images perdues : 3 \/ 2410/);
     assert.match(text, /Mesure du serveur : le lien freine : 9,10 Mb\/s · avance du lecteur 14,2 s/);
     assert.match(text, /Encodage : 1,20 s d'attente par segment de 3,0 s/);
-    assert.match(text, /Réglages appliqués : marge 1,32 · délai 7,5 s · 2 segments · démarrage d'un encodage 1,4 s/);
+    assert.match(text, /Démarrage d'un encodage : 1,4 s/);
+    assert.doesNotMatch(text, /Réglages appliqués|Décisions du serveur|Qualité servie/);
     assert.ok(calls.some((u) => u.includes('playSessionId=' + S)), 'la lecture demandée au serveur est celle du lecteur');
     assert.equal(p.querySelector('b'), null, 'rien n\'est inséré comme du HTML');
 });
 
-await test('segments fMP4 : la surcouche dit que le serveur mesure sans piloter', async () => {
-    const { d } = page({ server: { rateKbps: 9100, lead: 14.2, held: 0, anticipated: 0, pilotable: false, margin: 1.25, minChange: 7.5, minSamples: 2, startup: null } });
+await test('démarrage d\'un encodage pas encore mesuré : rien d\'inventé', async () => {
+    const { d } = page({ server: { rateKbps: 9100, lead: 14.2, startup: null } });
     await wait(1200);
     await wait(1100);
-    const text = d.querySelector('.abr-overlay').textContent;
-    assert.match(text, /segments fMP4 : le serveur mesure sans piloter/);
-    assert.doesNotMatch(text, /démarrage d'un encodage/);
+    assert.doesNotMatch(d.querySelector('.abr-overlay').textContent, /Démarrage d'un encodage/);
 });
 
 await test('refusée par le serveur (403) : rien ne s\'affiche', async () => {

@@ -28,27 +28,22 @@ public sealed class RungParams
     private static long? Norm(object? v) => v switch { int i => i, long l => l, _ => null };
 }
 
-/// <summary>Une lecture suivie : ses qualités (de la plus haute à la plus basse) et sa mesure / son pilotage.</summary>
+/// <summary>Une lecture suivie : ses qualités (de la plus haute à la plus basse) et sa mesure.</summary>
 public sealed class Session
 {
     public Session(IReadOnlyList<RungParams> rungs)
     {
         Rungs = rungs;
-        // vidéo copiée possible : segments coupés aux images clés de la source, jamais échangés avec une marche transcodée
-        Governor = new Governor(rungs.Select(r => (int)Math.Min(int.MaxValue, r.Bandwidth)).ToList(), rungs.Select(r => r.MayCopy).ToList());
     }
 
     /// <summary>Qualités, de la plus haute à la plus basse.</summary>
     public IReadOnlyList<RungParams> Rungs { get; }
 
-    /// <summary>Mesure et décisions.</summary>
-    public Governor Governor { get; }
+    /// <summary>Mesure de la lecture.</summary>
+    public Meter Meter { get; } = new();
 
-    /// <summary>Dernière qualité servie (-1 avant le premier segment) : un changement démarre un encodage.</summary>
-    public int LastServed { get; set; } = -1;
-
-    /// <summary>Le serveur peut choisir la qualité servie (segments TS) ; faux dès qu'un segment fMP4 est demandé.</summary>
-    public bool Pilotable { get; set; } = true;
+    /// <summary>Dernière qualité demandée (-1 avant le premier segment) : un changement démarre un encodage.</summary>
+    public int LastRung { get; set; } = -1;
 
     /// <summary>Dernière activité (éviction).</summary>
     public DateTime Touched { get; set; } = DateTime.UtcNow;
@@ -102,6 +97,30 @@ public sealed class Sessions
         lock (_lock)
         {
             return _all.Values.Count(s => s.Touched >= since);
+        }
+    }
+
+    /// <summary>
+    /// Lectures actives dont l'encodage ne suit plus le temps réel : sur les derniers segments, le lecteur a attendu
+    /// l'encodeur au moins autant que la durée de vidéo reçue.
+    /// </summary>
+    public int Slow(TimeSpan within)
+    {
+        var since = DateTime.UtcNow - within;
+        lock (_lock)
+        {
+            return _all.Values.Count(s =>
+            {
+                if (s.Touched < since)
+                {
+                    return false;
+                }
+
+                lock (s)
+                {
+                    return s.Meter.EncoderLoad >= 1;
+                }
+            });
         }
     }
 
