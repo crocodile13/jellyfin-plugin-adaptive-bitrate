@@ -266,7 +266,9 @@ def api_checks(item):
     a2, s1 = audio[-1], subs[0]
 
     # 1. transcodage (6 Mb/s demandés sur un fichier à 8 Mb/s) : échelle complète sous la qualité de départ
-    configure(Enabled=True, Scope="All", MaxRungs=4, Step=0.6, MinBitrateKbps=700, RungsAbove=0, AdaptiveStream="Off")
+    # protection du serveur coupée pour tout le reste du test : les lectures précédentes, jamais arrêtées, encodent encore et
+    # atteignent vite le plafond automatique de la machine de test (4 cœurs : 2 encodages) ; elle a sa propre vérification
+    configure(Enabled=True, Scope="All", MaxRungs=4, Step=0.6, MinBitrateKbps=700, RungsAbove=0, AdaptiveStream="Off", Protection=False)
     src, murl, text = master(playback(item, 6_000_000, audio=a2, subtitle=s1))
     check(text is not None, "transcodage : une playlist HLS maîtresse")
     v = variants(text or "")
@@ -474,10 +476,11 @@ def hls_subtitles(base, master_text: str, pa: str, pb: str, what: str):
 
 
 def guard_checks(item):
-    """Protection du serveur : un encodage vidéo en cours ; plafond de 1, une nouvelle lecture reçoit la playlist de
-    Jellyfin telle quelle ; plafond de 2, une échelle courte (celle de Jellyfin et la plus basse) ; protection coupée,
+    """Protection du serveur : des encodages vidéo en cours (n) ; plafond de n, une nouvelle lecture reçoit la playlist de
+    Jellyfin telle quelle ; plafond de n + 1, une échelle courte (celle de Jellyfin et la plus basse) ; protection coupée,
     l'échelle complète."""
-    configure(Enabled=True, Scope="All", AdaptiveStream="Off", MaxRungs=4, Protection=True, GuardEncodes=True, GuardReduce=True, MaxEncodes=0)
+    # au repos, plafond large : les lectures précédentes encodent encore (voir setup)
+    configure(Enabled=True, Scope="All", AdaptiveStream="Off", MaxRungs=4, Protection=True, GuardEncodes=True, GuardReduce=True, MaxEncodes=64)
     _, murl, text = master(playback(item, 6_000_000))
     v = variants(text or "")
     if not check(len(v) >= 3, f"protection : échelle complète au repos ({len(v)} qualités)"):
@@ -493,20 +496,22 @@ def guard_checks(item):
     report["guard"] = {"repos": seen}
     if not check((seen.get("encodes") or 0) >= 1, f"protection : l'encodage en cours est compté ({seen})"):
         return
-    configure(MaxEncodes=1)
+    # plafond à hauteur des encodages en cours (le nôtre et ceux des lectures précédentes)
+    n = seen.get("encodes") or 1
+    configure(MaxEncodes=n)
     _, _, t1 = master(playback(item, 6_000_000))
     g1 = state()
     report["guard"]["plafond 1"] = g1
-    check(len(variants(t1 or "")) == 1, f"protection, plafond de 1 atteint : la playlist de Jellyfin telle quelle ({len(variants(t1 or ''))} qualités)")
+    check(len(variants(t1 or "")) == 1, f"protection, plafond de {n} atteint : la playlist de Jellyfin telle quelle ({len(variants(t1 or ''))} qualités)")
     check("plafond" in ((g1.get("lastLimit") or {}).get("reason") or ""), f"protection : la page dit pourquoi ({g1.get('lastLimit')})")
-    configure(MaxEncodes=2)
+    configure(MaxEncodes=n + 1)
     _, _, t2 = master(playback(item, 6_000_000))
     v2 = variants(t2 or "")
     check(len(v2) == 2 and v2[-1]["bandwidth"] == v[-1]["bandwidth"], f"protection, une place sous le plafond : deux qualités, celle de Jellyfin et la plus basse ({[x['bandwidth'] for x in v2]})")
     configure(Protection=False)
     _, _, t3 = master(playback(item, 6_000_000))
     check(len(variants(t3 or "")) == len(v), f"protection coupée : l'échelle complète ({len(variants(t3 or ''))} qualités)")
-    configure(Protection=True, MaxEncodes=0)
+    configure(Protection=False, MaxEncodes=0)
 
 
 def formats_checks(item):
