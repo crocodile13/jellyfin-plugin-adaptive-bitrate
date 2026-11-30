@@ -337,7 +337,13 @@ def api_checks(item):
         a, b = http("GET", base + v[0]["uri"]), http("GET", base + v[-1]["uri"])
         sa, sb = [[l for l in t.splitlines() if l and not l.startswith("#")] for t in (a, b)]
         switch(base, sa, sb, 6, tolerance=0.6, same_cut=False)   # copie : segments coupés aux images clés de la source
-        timeline(base, a, b, 6, "vidéo copiée en tête")
+        # l'autre qualité dans une autre lecture : dans la même, Jellyfin sert tel quel un segment déjà sur le disque (ses
+        # fichiers sont nommés par lecture, pas par qualité), ici celui de la copie demandé juste avant
+        _, murl2, text2 = master(playback(item, 100_000_000))
+        v2 = variants(text2 or "")
+        if check(len(v2) == len(v), f"seconde lecture : mêmes qualités ({len(v2)})"):
+            base2 = murl2.split("/master.m3u8")[0] + "/"
+            timeline(base, a, base2, http("GET", base2 + v2[-1]["uri"]), 6, "vidéo copiée en tête")
 
     status = http("GET", "/AdaptiveBitrate/Status", query={"lang": "fr"})
     check(bool(status.get("sessions")) and status.get("compatible") is True, f"page de configuration : {len(status.get('sessions') or [])} lectures listées, compatible")
@@ -363,7 +369,7 @@ def frames(path: Path) -> dict:
     return {round(t, 3): raw[i * 576:(i + 1) * 576] for i, t in enumerate(pts) if len(raw) >= (i + 1) * 576}
 
 
-def timeline(base, pa: str, pb: str, k: int, what: str):
+def timeline(base, pa: str, base_b, pb: str, k: int, what: str):
     """Deux qualités sur la même ligne de temps : à un même horodatage, la même image (le motif change à chaque image ;
     un décalage d'une image se verrait). Le lecteur place images, son et sous-titres sur ces horodatages."""
     sa = [l for l in pa.splitlines() if l and not l.startswith("#")]
@@ -380,7 +386,7 @@ def timeline(base, pa: str, pb: str, k: int, what: str):
     # l'autre qualité n'a pas forcément la même durée de segment (relevé : 6 s en copie, 3 s transcodé) : le segment
     # qui couvre ces instants se trouve par le temps, pas par le numéro
     def fetch(j):
-        fb.write_bytes(http("GET", base + sb[j], raw=True, timeout=300))
+        fb.write_bytes(http("GET", base_b + sb[j], raw=True, timeout=300))
         got = frames(fb)
         seen.append((j, len(got), round(min(got), 2) if got else None, round(max(got), 2) if got else None))
         return got
