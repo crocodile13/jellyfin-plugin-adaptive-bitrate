@@ -4,64 +4,6 @@ using System.Linq;
 
 namespace AdaptiveBitrate.Core;
 
-/// <summary>Réglages du pilotage par le serveur (bornés par <see cref="Sanitized"/>).</summary>
-public sealed class GovernorOptions
-{
-    /// <summary>Le serveur pilote la qualité envoyée (sinon il ne fait que mesurer).</summary>
-    public bool Enabled { get; set; }
-
-    /// <summary>Après une descente, secondes avant de laisser remonter.</summary>
-    public double HoldAfterDownSeconds { get; set; } = 30;
-
-    /// <summary>
-    /// Secondes au moins entre deux changements (sauf une descente demandée par le lecteur : toujours immédiate). 0 =
-    /// automatique : 2,5 segments (le temps de voir si le réseau a vraiment changé), entre 6 et 30 s.
-    /// </summary>
-    public double MinChangeSeconds { get; set; }
-
-    /// <summary>
-    /// Descendre d'avance quand le débit mesuré ne suffit plus, avant que le tampon du lecteur ne se vide. Coupé par défaut :
-    /// la mesure du serveur se lit à la demande du segment suivant, donc après le lecteur ; pas encore de gain mesuré.
-    /// </summary>
-    public bool AnticipateDown { get; set; }
-
-    /// <summary>
-    /// Marge de débit : une qualité n'est gardée ou atteinte que si le débit mesuré dépasse son débit × cette marge. 0 =
-    /// automatique : 1 + deux fois la variabilité mesurée de la connexion (écart type / moyenne des derniers segments),
-    /// entre 1,1 et 2 ; 1,25 tant qu'il n'y a pas trois mesures.
-    /// </summary>
-    public double Margin { get; set; }
-
-    /// <summary>Segments mesurés au moins avant toute décision du serveur. 0 = automatique : de quoi couvrir 6 s de vidéo (1 à 5).</summary>
-    public int MinSamples { get; set; }
-
-    /// <summary>Copie bornée.</summary>
-    public GovernorOptions Sanitized() => new()
-    {
-        Enabled = Enabled,
-        HoldAfterDownSeconds = Finite(HoldAfterDownSeconds, 30, 0, 600),
-        MinChangeSeconds = Finite(MinChangeSeconds, 0, 0, 300),
-        AnticipateDown = AnticipateDown,
-        Margin = Margin <= 0 || !double.IsFinite(Margin) ? 0 : Math.Clamp(Margin, 1.0, 3.0),
-        MinSamples = Math.Clamp(MinSamples, 0, Governor.Spread),
-    };
-
-    private static double Finite(double v, double d, double lo, double hi) => double.IsFinite(v) ? Math.Clamp(v, lo, hi) : d;
-}
-
-/// <summary>Ce que le serveur décide pour un segment demandé.</summary>
-public enum Verdict
-{
-    /// <summary>La qualité demandée par le lecteur.</summary>
-    AsRequested,
-
-    /// <summary>Le lecteur voulait remonter trop tôt (ou sans débit suffisant) : la qualité en cours est gardée.</summary>
-    Held,
-
-    /// <summary>Le débit mesuré ne suffit plus : une qualité plus basse, avant que le tampon ne se vide.</summary>
-    Anticipated,
-}
-
 /// <summary>Une livraison de segment mesurée (diagnostic).</summary>
 /// <param name="Bytes">Taille du segment.</param>
 /// <param name="Seconds">Du début de l'envoi à la demande du segment suivant.</param>
@@ -69,36 +11,26 @@ public enum Verdict
 /// <param name="Kind">« lien » (le lien freinait : son débit), « minimum » (le lien suivait) ou « pause » (écartée).</param>
 public sealed record Delivery(long Bytes, double Seconds, double Lead, string Kind);
 
-/// <summary>Décision pour un segment : la marche à servir (indice dans l'échelle, 0 = la plus haute) et pourquoi.</summary>
-/// <param name="Rung">Marche servie.</param>
-/// <param name="Verdict">Raison.</param>
-public sealed record Decision(int Rung, Verdict Verdict);
-
 /// <summary>
-/// Mesure et pilotage d'une lecture par le serveur, segment par segment. Mesure du débit : le lecteur ne demande un
+/// Mesure d'une lecture par le serveur, segment par segment (le lecteur choisit seul sa qualité ; le serveur ne fait que
+/// mesurer, pour la page d'état, la surcouche de diagnostic et la protection du serveur). Débit : le lecteur ne demande un
 /// segment qu'une fois le précédent reçu en entier ; le temps entre le début de l'envoi d'un segment et la demande du
 /// suivant est donc son temps de livraison réel, tampons du système, proxy et VPN compris (chronométrer l'envoi seul ne
 /// mesure que la copie dans le tampon d'envoi du système : environ 1 Go/s pour un segment de 1 Mo, quelle que soit la
 /// connexion). Une demande retardée par le lecteur lui-même (tampon plein) n'est pas une mesure : écartée. Avance du
 /// lecteur : durée de vidéo demandée moins temps écoulé (une pause ou un saut repart de zéro). Attente de l'encodeur :
-/// temps entre la demande d'un segment et le début de son envoi, hors du débit. Pilotage (si activé) : une descente demandée par
-/// le lecteur est toujours servie tout de suite ; une remontée attend <see cref="GovernorOptions.HoldAfterDownSeconds"/>
-/// après une descente, se fait d'une marche à la fois et seulement si le débit mesuré la permet ; et, si le débit ne
-/// suffit plus pour la qualité en cours, le serveur descend d'avance, pendant que le lecteur a encore de l'avance (le
-/// nouvel encodage démarre à l'abri de son tampon ; Jellyfin arrête l'ancien : jamais deux encodages pour une lecture).
-/// Pur : l'horloge est passée par l'appelant.
+/// temps entre la demande d'un segment et le début de son envoi, hors du débit. Pur : l'horloge est passée par l'appelant.
 /// </summary>
-public sealed class Governor
+public sealed class Meter
 {
     private const int Window = 3;   // segments du débit lissé
-    /// <summary>Mesures gardées (variabilité de la marge automatique ; plafond des segments mesurés avant de décider).</summary>
+    /// <summary>Mesures de débit gardées.</summary>
     public const int Spread = 6;
 
     private static readonly object StartupLock = new();
     private static double _startup = double.NaN;
     private static readonly Queue<double> StartupSamples = new();
 
-    private readonly IReadOnlyList<int> _bandwidth;   // débit annoncé de chaque marche (bits/s), du plus haut au plus bas
     private readonly Queue<double> _rates = new();   // livraisons freinées par le lien (débit du lien)
     private readonly Queue<double> _floor = new();   // toutes les livraisons (minimum du débit du lien)
     private bool _slowNow;                           // la dernière livraison a été freinée par le lien
@@ -109,31 +41,8 @@ public sealed class Governor
     private int _sentSegment = -10;
     private readonly Queue<double> _waits = new();
     private readonly Queue<Delivery> _raw = new();
-    private double _lastChange = double.NegativeInfinity, _lastDown = double.NegativeInfinity;
     private double _anchorWall = double.NaN, _anchorMedia, _media, _lastRequest = double.NaN;
     private int _lastSegment = -2;
-    private bool _holding;
-
-    /// <param name="bandwidth">Débit annoncé de chaque marche (bits/s), de la plus haute à la plus basse.</param>
-    /// <param name="apart">
-    /// Marches dont les segments ne sont pas coupés aux mêmes instants que les autres (vidéo copiée : coupée aux images clés
-    /// de la source) : jamais servies à la place d'une autre, ni remplacées (un segment n de l'une ne couvre pas le même
-    /// passage que le segment n de l'autre : trou ou chevauchement). Null : aucune.
-    /// </param>
-    public Governor(IReadOnlyList<int> bandwidth, IReadOnlyList<bool>? apart = null)
-    {
-        _bandwidth = bandwidth;
-        _apart = apart ?? new bool[bandwidth.Count];
-        Current = 0;
-    }
-
-    private readonly IReadOnlyList<bool> _apart;
-
-    // une marche peut être servie pour une demande d'une autre : mêmes coupes de segments
-    private bool Swappable(int a, int b) => a == b || !((a < _apart.Count && _apart[a]) || (b < _apart.Count && _apart[b]));
-
-    /// <summary>Marche servie en dernier.</summary>
-    public int Current { get; private set; }
 
     /// <summary>Débit d'envoi lissé (bits/s) sur les derniers segments, ou null avant la première mesure.</summary>
     /// <remarks>
@@ -218,30 +127,6 @@ public sealed class Governor
         }
     }
 
-    /// <summary>Écart minimal entre deux changements réellement appliqué (réglé, ou automatique).</summary>
-    public double MinChangeFor(GovernorOptions o) => o.MinChangeSeconds > 0 ? o.MinChangeSeconds : Math.Clamp(2.5 * _segment, 6, 30);
-
-    /// <summary>Segments mesurés avant une décision, réellement appliqués.</summary>
-    public int MinSamplesFor(GovernorOptions o) => o.MinSamples > 0 ? o.MinSamples : Math.Clamp((int)Math.Ceiling(6 / Math.Max(_segment, 0.5)), 1, 5);
-
-    /// <summary>Marge de débit réellement appliquée (réglée, ou d'après la variabilité mesurée de la connexion).</summary>
-    public double MarginFor(GovernorOptions o)
-    {
-        if (o.Margin > 0)
-        {
-            return o.Margin;
-        }
-
-        if (_rates.Count < 3)
-        {
-            return 1.25;
-        }
-
-        double mean = _rates.Average();
-        double sd = Math.Sqrt(_rates.Sum(r => (r - mean) * (r - mean)) / _rates.Count);
-        return 1 + Math.Clamp(2 * sd / mean, 0.1, 1.0);
-    }
-
     /// <summary>Livraisons freinées par le lien gardées (celles qui donnent son débit).</summary>
     public int Samples => _rates.Count;
 
@@ -266,20 +151,9 @@ public sealed class Governor
     /// <summary>Avance estimée du lecteur (secondes de vidéo demandées d'avance sur le temps écoulé), ou null au départ.</summary>
     public double? Lead { get; private set; }
 
-    /// <summary>Remontées retenues : fois où le serveur a commencé à garder la qualité en cours (pas chaque segment gardé).</summary>
-    public int Held { get; private set; }
-
-    /// <summary>Descentes anticipées par le serveur.</summary>
-    public int Anticipated { get; private set; }
-
-    /// <summary>
-    /// Le lecteur demande le segment <paramref name="segment"/> (durée <paramref name="seconds"/>) de la marche
-    /// <paramref name="requested"/> à l'instant <paramref name="now"/> (secondes) : marche à servir.
-    /// </summary>
-    public Decision Decide(int requested, int segment, double seconds, double now, GovernorOptions options)
+    /// <summary>Le lecteur demande le segment <paramref name="segment"/> (durée <paramref name="seconds"/>) à l'instant <paramref name="now"/> (secondes).</summary>
+    public void Request(int segment, double seconds, double now)
     {
-        var o = options.Sanitized();
-        requested = Math.Clamp(requested, 0, _bandwidth.Count - 1);
         if (seconds > 0)
         {
             _segment = seconds;
@@ -287,73 +161,11 @@ public sealed class Governor
 
         Measure(segment, now);
         Follow(segment, seconds, now);
-        if (!o.Enabled)
-        {
-            return Serve(requested, Verdict.AsRequested, now);
-        }
-
-        int cur = Current;
-        bool measured = _rates.Count >= MinSamplesFor(o) && Rate is double;
-        double rate = Rate ?? 0;
-        double margin = MarginFor(o), minChange = MinChangeFor(o);
-
-        // le lecteur descend : toujours tout de suite (le retarder ferait des coupures)
-        if (requested > cur)
-        {
-            return Serve(requested, Verdict.AsRequested, now);
-        }
-
-        // le débit ne suffit plus pour la qualité en cours : descendre d'avance, jusqu'à une marche qui passe, quand
-        // l'avance du lecteur ne couvre plus le démarrage d'un encodage plus le téléchargement du segment suivant à ce
-        // débit (avance inconnue : tout de suite)
-        bool tight = Lead is not double lead || lead < (Startup ?? 2) + (_segment * _bandwidth[cur] / Math.Max(rate, 1)) + _segment;
-        if (o.AnticipateDown && measured && rate < _bandwidth[cur] * margin && tight && now - _lastChange >= minChange && cur < _bandwidth.Count - 1)
-        {
-            int fit = cur + 1;
-            while (fit < _bandwidth.Count - 1 && rate < _bandwidth[fit] * margin)
-            {
-                fit++;
-            }
-
-            int target = Math.Max(fit, requested);
-            if (Swappable(target, requested))
-            {
-                Anticipated++;
-                return Serve(target, Verdict.Anticipated, now);
-            }
-        }
-
-        // le lecteur (ou le serveur) voudrait remonter : d'une marche à la fois, et seulement quand c'est sûr
-        if (requested < cur)
-        {
-            bool early = now - _lastDown < o.HoldAfterDownSeconds || now - _lastChange < minChange;
-            int next = cur - 1;
-            bool fits = !measured || rate >= _bandwidth[next] * margin;
-            if (!Swappable(early || !fits ? cur : next, requested))
-            {
-                return Serve(requested, Verdict.AsRequested, now);   // vidéo copiée d'un côté : la demande du lecteur
-            }
-
-            if (early || !fits)
-            {
-                if (!_holding)
-                {
-                    Held++;
-                }
-
-                _holding = true;
-                return Serve(cur, Verdict.Held, now);
-            }
-
-            return Serve(next, next == requested ? Verdict.AsRequested : Verdict.Held, now);
-        }
-
-        return Serve(cur, Verdict.AsRequested, now);
     }
 
     /// <summary>
     /// Le segment <paramref name="segment"/> est parti : <paramref name="bytes"/> octets, envoi de <paramref name="start"/> à
-    /// <paramref name="end"/> (même horloge que <see cref="Decide"/> ; la fin est celle de l'écriture dans le système, pas de
+    /// <paramref name="end"/> (même horloge que <see cref="Request"/> ; la fin est celle de l'écriture dans le système, pas de
     /// la réception), après <paramref name="waited"/> secondes d'attente de l'encodeur. Sa durée de livraison se lit à la
     /// demande du segment suivant. Segment négatif (en-tête d'initialisation fMP4) : ni vidéo ni mesure.
     /// </summary>
@@ -451,27 +263,6 @@ public sealed class Governor
         {
             q.Dequeue();
         }
-    }
-
-    private Decision Serve(int rung, Verdict v, double now)
-    {
-        if (v != Verdict.Held || rung != Current)
-        {
-            _holding = v == Verdict.Held && rung == Current;
-        }
-
-        if (rung != Current)
-        {
-            if (rung > Current)
-            {
-                _lastDown = now;
-            }
-
-            _lastChange = now;
-            Current = rung;
-        }
-
-        return new Decision(rung, v);
     }
 
     // avance du lecteur : vidéo demandée depuis l'ancrage, moins le temps écoulé. Une demande en arrière de un ou deux

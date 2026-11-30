@@ -18,7 +18,8 @@ async function test(name, fn) {
 const CFG = { Enabled: true, Scope: 'Remote', MaxRungs: 4, Step: 0.6, MinBitrateKbps: 700, RungsAbove: 0, AboveCapKbps: 0, AdaptiveStream: 'Auto', DirectHeadroom: 2, ExcludedClients: '', Language: 'System' };
 const STATUS = { jellyfin: '12.4.0.0', tested: true, compatible: true, sessions: [
     { title: 'Film <b>gras</b>', client: 'Jellyfin Web', offered: 5, down: 2, up: 1, steps: [{ kbps: 8108 }, { kbps: 2880 }, { kbps: 1728 }, { kbps: 4800 }],
-      server: { rateKbps: 9100, held: 1, anticipated: 0, margin: 1.32, minChange: 7.5, minSamples: 2 } }], startup: 1.4, lastSkip: 'lecteur du réseau local',
+      server: { rateKbps: 9100 } }], startup: 1.4, lastSkip: 'lecteur du réseau local',
+    guard: { enabled: true, encodes: 2, max: 3, hardware: false, cores: 8, slow: 0, breakerOpen: false, failures: 1, lastLimit: { at: '2026-11-30T10:00:00Z', reason: 'plafond d\'encodages simultanés atteint' } },
     encoding: { hardware: 'none', throttling: true, throttleDelay: 180, segmentDeletion: false, segmentKeep: 720, transcodeFreeMb: 2600, diskRefusal: null, capacity: [{ mbps: 8, streams: 2 }, { mbps: 20, streams: 0 }] } };
 
 async function open(cfg, opts) {
@@ -54,8 +55,9 @@ await test('réglages lus, état et lectures récentes affichés (texte brut, ri
     assert.ok(cells.includes('Film <b>gras</b>'), 'titre affiché tel quel');
     assert.equal(d.querySelector('#abrSessions b'), null);
     assert.ok(cells.includes('8108 → 2880 → 1728 → 4800'));
-    assert.ok(cells.includes('le lien freine : 9100 kb/s · 1 remontées retenues, 0 descentes anticipées'));
-    assert.ok(cells.includes('marge 1,32 · délai 7,5 s · 2 segments'), 'valeurs réellement appliquées (automatiques)');
+    assert.ok(cells.includes('le lien freine : 9100 kb/s'));
+    assert.match(d.getElementById('abrHealth').textContent, /Protection du serveur : 2 encodage\(s\) vidéo en cours sur 3 au plus · 1 encodage\(s\) en échec récents\./);
+    assert.match(d.getElementById('abrHealth').textContent, /Dernière lecture limitée par la protection : plafond d'encodages simultanés atteint/);
     assert.match(d.getElementById('abrHealth').textContent, /Démarrage d'un encodage sur ce serveur : 1,4 s/);
     assert.match(d.getElementById('abrHealth').textContent, /Dernière lecture sans échelle : lecteur du réseau local\./);
     assert.match(d.getElementById('abrHealth').textContent, /Dossier des transcodages : 2,6 Go libres/);
@@ -76,6 +78,37 @@ await test('réglage sans effet : grisé avec la raison ; plugin coupé : tout g
     assert.equal(d.getElementById('abrMaxRungs').disabled, true);
     assert.match(d.getElementById('abrMaxRungs').closest('[data-key]').querySelector('.abr-why').textContent, /plugin coupé/);
     assert.equal(d.getElementById('abrMaxRungs').value, '4');
+});
+
+await test('protection du serveur : cochée par défaut, chaque mesure grisée avec la raison quand ce qui la fait exister est coupé', async () => {
+    const { w, d } = await open(CFG);
+    for (const k of ['Protection', 'GuardDisk', 'GuardEncodes', 'GuardReduce', 'GuardSlow', 'GuardFailures']) {
+        assert.equal(d.getElementById('abr' + k).checked, true, k + ' cochée (absente de la configuration : défaut)');
+    }
+    assert.equal(d.getElementById('abrMaxEncodes').value, '0');
+    d.getElementById('abrGuardEncodes').checked = false;
+    d.getElementById('abrGuardEncodes').dispatchEvent(new w.Event('change'));
+    assert.equal(d.getElementById('abrMaxEncodes').disabled, true);
+    assert.match(d.getElementById('abrGuardReduce').closest('[data-key]').querySelector('.abr-why').textContent, /plafond d'encodages coupé/);
+    d.getElementById('abrProtection').checked = false;
+    d.getElementById('abrProtection').dispatchEvent(new w.Event('change'));
+    for (const k of ['GuardDisk', 'GuardEncodes', 'GuardSlow', 'GuardFailures']) {
+        assert.equal(d.getElementById('abr' + k).disabled, true, k);
+        assert.match(d.getElementById('abr' + k).closest('[data-key]').querySelector('.abr-why').textContent, /protection du serveur coupée/);
+    }
+    assert.equal(d.getElementById('abrProtection').disabled, false, 'l\'interrupteur général reste utilisable');
+});
+
+await test('protection du serveur : chaque case et le plafond sont enregistrés', async () => {
+    const { w, d, saved } = await open({ ...CFG, Protection: true, GuardSlow: false, MaxEncodes: 4 });
+    assert.equal(d.getElementById('abrGuardSlow').checked, false);
+    d.getElementById('abrGuardFailures').checked = false;
+    d.getElementById('abrMaxEncodes').value = '6';
+    d.getElementById('abrForm').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    await wait(30);
+    const c = saved[0];
+    assert.deepEqual([c.Protection, c.GuardDisk, c.GuardEncodes, c.GuardReduce, c.GuardSlow, c.GuardFailures, c.MaxEncodes], [true, true, true, true, false, false, 6]);
+    assert.equal('ServerControl' in c, false, 'plus de pilotage par le serveur');
 });
 
 await test('enregistrer : chaque champ revient dans la configuration (nombres, applications exclues)', async () => {

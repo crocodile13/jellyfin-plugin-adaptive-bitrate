@@ -84,31 +84,20 @@
                     </div>
 
                     <div class="abr-box">
-                        <h3 data-t="Pilotage par le serveur">Pilotage par le serveur</h3>
-                        <p data-t="Le serveur mesure le temps que met chaque segment à arriver au lecteur, du début de son envoi à la demande du suivant (le débit réel, réseau, proxy et VPN compris, sans rien télécharger en plus), et déduit l'avance du lecteur du rythme de ses demandes : toujours, pour la surcouche et l'état. Activé, il choisit aussi la qualité envoyée : il attend avant de laisser remonter après une baisse, et descend d'avance quand le débit ne suffit plus, pendant que le lecteur a encore de l'avance. Descendre à la demande du lecteur reste toujours immédiat ; jamais deux encodages pour une lecture.">Le serveur mesure le temps que met chaque segment à arriver au lecteur, du début de son envoi à la demande du suivant (le débit réel, réseau, proxy et VPN compris, sans rien télécharger en plus), et déduit l'avance du lecteur du rythme de ses demandes : toujours, pour la surcouche et l'état. Activé, il choisit aussi la qualité envoyée : il attend avant de laisser remonter après une baisse, et descend d'avance quand le débit ne suffit plus, pendant que le lecteur a encore de l'avance. Descendre à la demande du lecteur reste toujours immédiat ; jamais deux encodages pour une lecture.</p>
+                        <h3 data-t="Protection du serveur">Protection du serveur</h3>
+                        <p data-t="Le lecteur choisit seul sa qualité. Le serveur, lui, refuse d'en faire trop : quand il ne suit plus, une nouvelle lecture reçoit le comportement normal de Jellyfin (comme sans le plugin), ou une échelle courte. Une lecture déjà commencée n'est jamais touchée.">Le lecteur choisit seul sa qualité. Le serveur, lui, refuse d'en faire trop : quand il ne suit plus, une nouvelle lecture reçoit le comportement normal de Jellyfin (comme sans le plugin), ou une échelle courte. Une lecture déjà commencée n'est jamais touchée.</p>
                         <div class="abr-grid">
-                            <label class="checkboxContainer" data-key="ServerControl"><input type="checkbox" is="emby-checkbox" id="abrServerControl"><span data-t="Le serveur pilote la qualité envoyée">Le serveur pilote la qualité envoyée</span></label>
-                            <div class="inputContainer" data-key="HoldAfterDownSeconds">
-                                <label class="inputLabel" for="abrHoldAfterDownSeconds" data-t="Attente avant de remonter (s)">Attente avant de remonter (s)</label>
-                                <input is="emby-input" type="number" id="abrHoldAfterDownSeconds" min="0" max="600" step="5">
-                                <div class="fieldDescription" data-t="Après une baisse de qualité, le temps pendant lequel la qualité ne remonte pas, même si le lecteur le demande : un réseau qui fait le yoyo ne fait pas changer l'image sans arrêt. 0 = aucune attente. Par défaut : 30.">Après une baisse de qualité, le temps pendant lequel la qualité ne remonte pas, même si le lecteur le demande : un réseau qui fait le yoyo ne fait pas changer l'image sans arrêt. 0 = aucune attente. Par défaut : 30.</div>
+                            <div data-key="Protection"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrProtection"><span data-t="Protéger le serveur">Protéger le serveur</span></label><div class="fieldDescription" data-t="Coupé : aucune des protections ci-dessous, chaque lecture concernée reçoit l'échelle. Par défaut : activé.">Coupé : aucune des protections ci-dessous, chaque lecture concernée reçoit l'échelle. Par défaut : activé.</div></div>
+                            <div data-key="GuardDisk"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrGuardDisk"><span data-t="Place sur le disque">Place sur le disque</span></label><div class="fieldDescription" data-t="Le flux adaptatif ne remplace la lecture directe que si le dossier des transcodages a la place, en comptant les autres lectures. Par défaut : activé.">Le flux adaptatif ne remplace la lecture directe que si le dossier des transcodages a la place, en comptant les autres lectures. Par défaut : activé.</div></div>
+                            <div data-key="GuardEncodes"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrGuardEncodes"><span data-t="Plafond d'encodages simultanés">Plafond d'encodages simultanés</span></label><div class="fieldDescription" data-t="Au-delà, une nouvelle lecture reçoit le comportement normal de Jellyfin. Compte tous les encodages vidéo de Jellyfin, pas seulement ceux du plugin ; une vidéo copiée ne compte pas. Par défaut : activé.">Au-delà, une nouvelle lecture reçoit le comportement normal de Jellyfin. Compte tous les encodages vidéo de Jellyfin, pas seulement ceux du plugin ; une vidéo copiée ne compte pas. Par défaut : activé.</div></div>
+                            <div class="inputContainer" data-key="MaxEncodes">
+                                <label class="inputLabel" for="abrMaxEncodes" data-t="Encodages simultanés au plus">Encodages simultanés au plus</label>
+                                <input is="emby-input" type="number" id="abrMaxEncodes" min="0" max="64" step="1">
+                                <div class="fieldDescription" data-t="0 = automatique : un par deux cœurs et demi du processeur sans accélération matérielle ; avec, pas de plafond par le nombre (la lenteur mesurée et le disjoncteur protègent seuls). Par défaut : 0.">0 = automatique : un par deux cœurs et demi du processeur sans accélération matérielle ; avec, pas de plafond par le nombre (la lenteur mesurée et le disjoncteur protègent seuls). Par défaut : 0.</div>
                             </div>
-                            <div class="inputContainer" data-key="MinChangeSeconds">
-                                <label class="inputLabel" for="abrMinChangeSeconds" data-t="Délai minimal entre deux changements (s)">Délai minimal entre deux changements (s)</label>
-                                <input is="emby-input" type="number" id="abrMinChangeSeconds" min="0" max="300" step="1">
-                                <div class="fieldDescription" data-t="Pour les changements décidés par le serveur (remonter, descendre d'avance) ; une baisse demandée par le lecteur n'attend jamais. 0 = automatique : deux segments et demi, entre 6 et 30 s. Par défaut : 0.">Pour les changements décidés par le serveur (remonter, descendre d'avance) ; une baisse demandée par le lecteur n'attend jamais. 0 = automatique : deux segments et demi, entre 6 et 30 s. Par défaut : 0.</div>
-                            </div>
-                            <div data-key="AnticipateDown"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrAnticipateDown"><span data-t="Descendre d'avance quand le débit ne suffit plus">Descendre d'avance quand le débit ne suffit plus</span></label><div class="fieldDescription" data-t="Quand le lien freine et que l'avance du lecteur ne couvre plus le démarrage d'un encodage (mesuré sur ce serveur) plus le segment suivant, le serveur sert tout de suite une qualité plus basse, avant que l'image ne s'arrête. Expérimental, pas encore de gain mesuré. Par défaut : coupé.">Quand le lien freine et que l'avance du lecteur ne couvre plus le démarrage d'un encodage (mesuré sur ce serveur) plus le segment suivant, le serveur sert tout de suite une qualité plus basse, avant que l'image ne s'arrête. Expérimental, pas encore de gain mesuré. Par défaut : coupé.</div></div>
-                            <div class="inputContainer" data-key="Margin">
-                                <label class="inputLabel" for="abrMargin" data-t="Marge de débit">Marge de débit</label>
-                                <input is="emby-input" type="number" id="abrMargin" min="0" max="3" step="0.05">
-                                <div class="fieldDescription" data-t="Quand le lien freine les livraisons (le seul cas où le serveur connaît son débit), une qualité n'est gardée ou atteinte que si ce débit dépasse le sien fois cette marge (1,25 = 25 % de réserve). Plus haut : plus prudent, image un peu plus basse. 0 = automatique : selon la régularité mesurée, entre 1,1 et 2. Par défaut : 0.">Quand le lien freine les livraisons (le seul cas où le serveur connaît son débit), une qualité n'est gardée ou atteinte que si ce débit dépasse le sien fois cette marge (1,25 = 25 % de réserve). Plus haut : plus prudent, image un peu plus basse. 0 = automatique : selon la régularité mesurée, entre 1,1 et 2. Par défaut : 0.</div>
-                            </div>
-                            <div class="inputContainer" data-key="MinSamples">
-                                <label class="inputLabel" for="abrMinSamples" data-t="Segments mesurés avant de décider">Segments mesurés avant de décider</label>
-                                <input is="emby-input" type="number" id="abrMinSamples" min="0" max="6" step="1">
-                                <div class="fieldDescription" data-t="Segments freinés par le lien qu'il faut avoir vus avant qu'une mesure retienne une remontée ou fasse descendre d'avance : aucune décision sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.">Segments freinés par le lien qu'il faut avoir vus avant qu'une mesure retienne une remontée ou fasse descendre d'avance : aucune décision sur une seule mesure. 0 = automatique : de quoi couvrir 6 s de vidéo. Par défaut : 0.</div>
-                            </div>
+                            <div data-key="GuardReduce"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrGuardReduce"><span data-t="Échelle courte près du plafond">Échelle courte près du plafond</span></label><div class="fieldDescription" data-t="Quand il ne reste qu'une place sous le plafond, deux qualités seulement (celle de départ et la plus basse) : moins de changements, donc moins d'encodages relancés. Par défaut : activé.">Quand il ne reste qu'une place sous le plafond, deux qualités seulement (celle de départ et la plus basse) : moins de changements, donc moins d'encodages relancés. Par défaut : activé.</div></div>
+                            <div data-key="GuardSlow"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrGuardSlow"><span data-t="Encodage qui ne suit plus">Encodage qui ne suit plus</span></label><div class="fieldDescription" data-t="Tant que le lecteur d'une lecture adaptative attend l'encodeur autant que la vidéo qu'il reçoit, une nouvelle lecture n'a pas d'échelle. Par défaut : activé.">Tant que le lecteur d'une lecture adaptative attend l'encodeur autant que la vidéo qu'il reçoit, une nouvelle lecture n'a pas d'échelle. Par défaut : activé.</div></div>
+                            <div data-key="GuardFailures"><label class="checkboxContainer"><input type="checkbox" is="emby-checkbox" id="abrGuardFailures"><span data-t="Disjoncteur">Disjoncteur</span></label><div class="fieldDescription" data-t="Trois encodages en échec en 5 minutes : plus d'échelle pendant 10 minutes. Par défaut : activé.">Trois encodages en échec en 5 minutes : plus d'échelle pendant 10 minutes. Par défaut : activé.</div></div>
                         </div>
                     </div>
 
@@ -194,11 +183,12 @@
                 var WHY = {
                     DirectHeadroom: function () { return $('abrAdaptiveStream').value === 'Auto' ? '' : tr('le choix n\'est pas automatique'); },
                     AboveCapKbps: function () { return (parseInt($('abrRungsAbove').value, 10) || 0) > 0 ? '' : tr('aucune qualité plus haute proposée'); },
-                    HoldAfterDownSeconds: function () { return $('abrServerControl').checked ? '' : tr('le serveur ne pilote pas la qualité'); },
-                    MinChangeSeconds: function () { return $('abrServerControl').checked ? '' : tr('le serveur ne pilote pas la qualité'); },
-                    AnticipateDown: function () { return $('abrServerControl').checked ? '' : tr('le serveur ne pilote pas la qualité'); },
-                    Margin: function () { return $('abrServerControl').checked ? '' : tr('le serveur ne pilote pas la qualité'); },
-                    MinSamples: function () { return $('abrServerControl').checked ? '' : tr('le serveur ne pilote pas la qualité'); }
+                    GuardDisk: function () { return !$('abrProtection').checked ? tr('protection du serveur coupée') : $('abrAdaptiveStream').value === 'Off' ? tr('le flux adaptatif ne remplace jamais la lecture directe') : ''; },
+                    GuardEncodes: function () { return $('abrProtection').checked ? '' : tr('protection du serveur coupée'); },
+                    MaxEncodes: function () { return !$('abrProtection').checked ? tr('protection du serveur coupée') : $('abrGuardEncodes').checked ? '' : tr('plafond d\'encodages coupé'); },
+                    GuardReduce: function () { return !$('abrProtection').checked ? tr('protection du serveur coupée') : $('abrGuardEncodes').checked ? '' : tr('plafond d\'encodages coupé'); },
+                    GuardSlow: function () { return $('abrProtection').checked ? '' : tr('protection du serveur coupée'); },
+                    GuardFailures: function () { return $('abrProtection').checked ? '' : tr('protection du serveur coupée'); }
                 };
                 function refresh() {
                     var on = $('abrEnabled').checked;
@@ -223,12 +213,8 @@
                     $('abrAboveCapKbps').value = c.AboveCapKbps;
                     $('abrAdaptiveStream').value = ['Auto', 'Off', 'Always'].indexOf(c.AdaptiveStream) >= 0 ? c.AdaptiveStream : ['Auto', 'Off', 'Always'][c.AdaptiveStream] || 'Auto';
                     $('abrDirectHeadroom').value = c.DirectHeadroom || 2;
-                    $('abrServerControl').checked = !!c.ServerControl;
-                    $('abrHoldAfterDownSeconds').value = c.HoldAfterDownSeconds;
-                    $('abrMinChangeSeconds').value = c.MinChangeSeconds;
-                    $('abrAnticipateDown').checked = !!c.AnticipateDown;
-                    $('abrMargin').value = c.Margin;
-                    $('abrMinSamples').value = c.MinSamples;
+                    ['Protection', 'GuardDisk', 'GuardEncodes', 'GuardReduce', 'GuardSlow', 'GuardFailures'].forEach(function (k) { $('abr' + k).checked = c[k] !== false; });
+                    $('abrMaxEncodes').value = c.MaxEncodes || 0;
                     $('abrExcludedClients').value = c.ExcludedClients || '';
                     $('abrDebugOverlay').value = typeof c.DebugOverlay === 'string' ? c.DebugOverlay : ['Off', 'Admins', 'Everyone'][c.DebugOverlay || 0];
                     $('abrLanguage').value = typeof c.Language === 'string' ? c.Language : ['System', 'French', 'English', 'German', 'Spanish'][c.Language || 0];
@@ -282,6 +268,25 @@
                                 h.appendChild(dk);
                             }
                         }
+                        if (s.guard) {
+                            var g = s.guard, gd = document.createElement('div');
+                            if (!g.enabled) {
+                                gd.className = 'abr-warn';
+                                gd.textContent = tr('Protection du serveur coupée.');
+                            } else {
+                                gd.textContent = trf('Protection du serveur : {0} encodage(s) vidéo en cours', g.encodes)
+                                    + (typeof g.max === 'number' ? ' ' + trf('sur {0} au plus', g.max) : '')
+                                    + (g.breakerOpen ? ' · ' + tr('disjoncteur ouvert') : g.failures ? ' · ' + trf('{0} encodage(s) en échec récents', g.failures) : '')
+                                    + (g.slow ? ' · ' + trf('{0} encodage(s) qui ne suivent plus', g.slow) : '') + '.';
+                                if (g.breakerOpen || g.slow) { gd.className = 'abr-warn'; }
+                            }
+                            h.appendChild(gd);
+                            if (g.lastLimit) {
+                                var ll = document.createElement('div');
+                                ll.textContent = trf('Dernière lecture limitée par la protection : {0} ({1}).', g.lastLimit.reason, new Date(g.lastLimit.at).toLocaleTimeString(lang));
+                                h.appendChild(ll);
+                            }
+                        }
                         var box = $('abrSessions');
                         box.textContent = '';
                         if (!s.sessions || !s.sessions.length) {
@@ -292,16 +297,14 @@
                         }
                         var t = document.createElement('table');
                         var head = t.insertRow();
-                        [tr('Titre'), tr('Application'), tr('Qualités proposées'), tr('Descentes'), tr('Montées'), tr('Débits successifs (kb/s)'), tr('Mesure du serveur'), tr('Réglages appliqués')].forEach(function (x) {
+                        [tr('Titre'), tr('Application'), tr('Qualités proposées'), tr('Descentes'), tr('Montées'), tr('Débits successifs (kb/s)'), tr('Mesure du serveur')].forEach(function (x) {
                             var th = document.createElement('th'); th.textContent = x; head.appendChild(th);
                         });
                         s.sessions.forEach(function (x) {
                             var r = t.insertRow();
                             cell(r, x.title); cell(r, x.client); cell(r, x.offered); cell(r, x.down); cell(r, x.up);
                             cell(r, x.steps.map(function (p) { return p.kbps > 0 ? p.kbps : '—'; }).join(' → '));
-                            cell(r, x.server ? (typeof x.server.rateKbps === 'number' ? trf('le lien freine : {0} kb/s', x.server.rateKbps) : typeof x.server.floorKbps === 'number' ? trf('le lien suit : au moins {0} kb/s', x.server.floorKbps) : '—')
-                                + ' · ' + trf('{0} remontées retenues, {1} descentes anticipées', x.server.held, x.server.anticipated) + (x.server.pilotable === false ? ' · ' + tr('segments fMP4 : le serveur mesure sans piloter') : '') : '—');
-                            cell(r, x.server ? trf('marge {0} · délai {1} s · {2} segments', num(x.server.margin, 2), num(x.server.minChange, 1), x.server.minSamples) : '—');
+                            cell(r, x.server ? (typeof x.server.rateKbps === 'number' ? trf('le lien freine : {0} kb/s', x.server.rateKbps) : typeof x.server.floorKbps === 'number' ? trf('le lien suit : au moins {0} kb/s', x.server.floorKbps) : '—') : '—');
                         });
                         box.appendChild(t);
                     });
@@ -315,7 +318,7 @@
 
                 $('abrEnabled').addEventListener('change', refresh);
                 $('abrRungsAbove').addEventListener('input', refresh);
-                $('abrServerControl').addEventListener('change', refresh);
+                ['abrProtection', 'abrGuardEncodes'].forEach(function (id) { $(id).addEventListener('change', refresh); });
                 $('abrAdaptiveStream').addEventListener('change', refresh);
                 page.querySelector('#abrForm').addEventListener('submit', function (e) {
                     e.preventDefault();
@@ -330,12 +333,8 @@
                         c.AboveCapKbps = parseInt($('abrAboveCapKbps').value, 10) || 0;
                         c.AdaptiveStream = $('abrAdaptiveStream').value;
                         c.DirectHeadroom = parseFloat(String($('abrDirectHeadroom').value).replace(',', '.')) || 2;
-                        c.ServerControl = $('abrServerControl').checked;
-                        c.HoldAfterDownSeconds = parseInt($('abrHoldAfterDownSeconds').value, 10) || 0;
-                        c.MinChangeSeconds = parseInt($('abrMinChangeSeconds').value, 10) || 0;
-                        c.AnticipateDown = $('abrAnticipateDown').checked;
-                        c.Margin = parseFloat(String($('abrMargin').value).replace(',', '.')) || 0;
-                        c.MinSamples = parseInt($('abrMinSamples').value, 10) || 0;
+                        ['Protection', 'GuardDisk', 'GuardEncodes', 'GuardReduce', 'GuardSlow', 'GuardFailures'].forEach(function (k) { c[k] = $('abr' + k).checked; });
+                        c.MaxEncodes = parseInt($('abrMaxEncodes').value, 10) || 0;
                         c.ExcludedClients = $('abrExcludedClients').value;
                         c.Language = $('abrLanguage').value;
                         c.DebugOverlay = $('abrDebugOverlay').value;

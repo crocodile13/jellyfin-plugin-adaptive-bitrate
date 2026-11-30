@@ -56,11 +56,13 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
     private readonly INetworkManager _network;
     private readonly SwitchLog _log;
     private readonly Sessions _sessions;
+    private readonly ServerGuard _guard;
     private readonly ILogger<HlsFilter> _logger;
     private bool _warned;
 
-    public HlsFilter(ILibraryManager library, IMediaSourceManager sources, IUserManager users, INetworkManager network, SwitchLog log, Sessions sessions, ILogger<HlsFilter> logger)
+    public HlsFilter(ILibraryManager library, IMediaSourceManager sources, IUserManager users, INetworkManager network, SwitchLog log, Sessions sessions, ServerGuard guard, ILogger<HlsFilter> logger)
     {
+        _guard = guard;
         _library = library;
         _sources = sources;
         _users = users;
@@ -90,12 +92,20 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
 
         if (d.ActionName == SegmentAction)
         {
-            // premier segment d'une qualité : Jellyfin démarre un encodage et attend le segment ; ce temps, mesuré sur
-            // ce serveur, règle le moment de la descente anticipée (mode automatique)
+            // premier segment d'une qualité : Jellyfin démarre un encodage et attend le segment ; ce temps est mesuré sur
+            // ce serveur (état, protection du serveur)
             context.HttpContext.Items[AskedKey] = Now();
             context.HttpContext.Items[SegmentKey] = Arg<int>(context, "segmentId");
             context.HttpContext.Items[FreshKey] = Segment(context);
-            await next().ConfigureAwait(false);
+            var done = await next().ConfigureAwait(false);
+            // segment d'une lecture suivie que Jellyfin n'a pas pu produire (encodage en échec) : compté par le disjoncteur ;
+            // une demande abandonnée par le lecteur n'est pas un échec
+            if (done.Exception is not null && !done.ExceptionHandled && context.HttpContext.Items[ItemKey] is Session
+                && done.Exception is not OperationCanceledException && !context.HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                _guard.Failed();
+            }
+
             return;
         }
 
@@ -130,6 +140,18 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
             skip = "demande illisible";
         }
 
+        // protection du serveur : un serveur qui ne suit plus sert la playlist de Jellyfin telle quelle (comme sans le
+        // plugin), ou une échelle courte quand il ne lui reste qu'une place
+        var admission = Admission.Full;
+        if (skip is null)
+        {
+            (admission, var why) = _guard.Admit(cfg.GuardOptions());
+            if (admission == Admission.Refused)
+            {
+                skip = why;
+            }
+        }
+
         LastSkip = skip;
         if (skip is not null)
         {
@@ -148,9 +170,14 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
         try
         {
             var text = Encoding.UTF8.GetString(original.FileContents);
-            var rungs = Ladder.Rungs(Arg<int?>(context, "videoBitRate"), Source(context), cfg.LadderOptions());
+            IReadOnlyList<Rung> rungs = Ladder.Rungs(Arg<int?>(context, "videoBitRate"), Source(context), cfg.LadderOptions());
+            if (admission == Admission.Reduced)
+            {
+                rungs = Guard.Shorten(rungs);
+            }
+
             var added = new List<Variant>();
-            // paramètres de chaque qualité, la qualité de Jellyfin comprise (pour servir une qualité à la place d'une autre)
+            // paramètres de chaque qualité, la qualité de Jellyfin comprise (pour reconnaître la qualité de chaque segment)
             var top = MasterPlaylist.Variants(text).FirstOrDefault();
             var known = new List<RungParams>();
             if (top is not null)
@@ -252,18 +279,16 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
     }
 
     /// <summary>
-    /// Segment demandé : la qualité à servir (celle du lecteur, sauf décision du serveur : remontée retenue, descente
-    /// anticipée), notée pour la page et la surcouche. Toutes les qualités ont les mêmes segments aux mêmes instants
-    /// (vérifié par le test d'intégration) et Jellyfin ne lit que les paramètres de qualité pour trouver le fichier :
-    /// changer ces paramètres suffit. Lecture inconnue ou forme inattendue : la demande du lecteur passe telle quelle.
-    /// Vrai quand la qualité servie change (ou au premier segment) : un nouvel encodage démarre.
+    /// Segment demandé : mesuré et noté pour la page et la surcouche (le lecteur choisit seul sa qualité, servie telle
+    /// quelle). Lecture inconnue ou forme inattendue : rien n'est noté. Vrai quand la qualité demandée change vers une
+    /// qualité transcodée (pas au premier segment) : un nouvel encodage démarre.
     /// </summary>
     private bool Segment(ActionExecutingContext context)
     {
         try
         {
             var session = _sessions.Get(Arg<string>(context, "playSessionId"));
-            if (session is null || Plugin.Instance?.Configuration is not { Enabled: true } cfg)
+            if (session is null || Plugin.Instance?.Configuration is not { Enabled: true })
             {
                 return false;
             }
@@ -275,45 +300,22 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
             }
 
             double seconds = Arg<long>(context, "actualSegmentLengthTicks") / 1e7;
-            // segments fMP4 : chaque encodage a son propre en-tête d'initialisation (-1.mp4), que le lecteur ne recharge
-            // qu'en changeant lui-même de qualité ; un segment d'une autre qualité derrière cet en-tête casserait l'image.
-            // Le serveur ne pilote donc que les segments TS (paramètres de l'image dans chaque segment) ; en fMP4, il mesure.
-            var options = cfg.GovernorOptions();
-            if (!string.Equals(Arg<string>(context, "container"), "ts", StringComparison.OrdinalIgnoreCase))
-            {
-                options.Enabled = false;
-                session.Pilotable = false;
-            }
-
-            Decision decision;
             bool fresh;
             lock (session)
             {
-                decision = session.Governor.Decide(requested, Arg<int>(context, "segmentId"), seconds > 0 ? seconds : 3, Now(), options);
-                // nouvel encodage d'une marche transcodée (pas le premier segment de la lecture, pas une copie, plus rapide) :
-                // le démarrage qui compte pour la descente anticipée
-                fresh = decision.Rung != session.LastServed && session.LastServed >= 0 && !session.Rungs[decision.Rung].MayCopy;
-                session.LastServed = decision.Rung;
-            }
-
-            var served = session.Rungs[decision.Rung];
-            if (decision.Rung != requested)
-            {
-                foreach (var (k, v) in served.Values)
-                {
-                    context.ActionArguments[k] = v;
-                }
-
-                context.HttpContext.Request.QueryString = WithValues(context.HttpContext.Request.QueryString, served.Values);
+                session.Meter.Request(Arg<int>(context, "segmentId"), seconds > 0 ? seconds : 3, Now());
+                // nouvel encodage d'une marche transcodée (pas le premier segment de la lecture, pas une copie)
+                fresh = requested != session.LastRung && session.LastRung >= 0 && !session.Rungs[requested].MayCopy;
+                session.LastRung = requested;
             }
 
             context.HttpContext.Items[ItemKey] = session;
-            _log.Requested(Arg<string>(context, "playSessionId") ?? string.Empty, (int)Math.Min(int.MaxValue, served.Bandwidth), DateTime.UtcNow);
+            _log.Requested(Arg<string>(context, "playSessionId") ?? string.Empty, (int)Math.Min(int.MaxValue, session.Rungs[requested].Bandwidth), DateTime.UtcNow);
             return fresh;
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Adaptive Bitrate: segment request left as is");
+            _logger.LogDebug(ex, "Adaptive Bitrate: segment request not measured");
             return false;
         }
     }
@@ -328,7 +330,7 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
         }
 
         // envoi : son début (après l'attente de l'encodeur) et sa taille ; sa durée de livraison se lit à la demande du
-        // segment suivant (Governor.Sending). Le temps de l'envoi lui-même ne dit rien : le système l'avale dans son tampon.
+        // segment suivant (Meter.Sending). Le temps de l'envoi lui-même ne dit rien : le système l'avale dans son tampon.
         double start = Now();
         await next().ConfigureAwait(false);
         double end = Now();
@@ -337,12 +339,12 @@ public sealed class HlsFilter : IAsyncActionFilter, IAsyncResultFilter, IOrdered
         if (waited >= 0 && context.HttpContext.Items[FreshKey] is true)
         {
             // premier segment d'une qualité : Jellyfin a démarré un encodage et attendu ce segment
-            Governor.ReportStartup(waited);
+            Meter.ReportStartup(waited);
         }
 
         lock (session)
         {
-            session.Governor.Sending(context.HttpContext.Items[SegmentKey] is int seg ? seg : -10, bytes, start, end, waited);
+            session.Meter.Sending(context.HttpContext.Items[SegmentKey] is int seg ? seg : -10, bytes, start, end, waited);
         }
     }
 

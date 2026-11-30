@@ -22,9 +22,11 @@ public sealed class AdaptiveBitrateController : ControllerBase
     private readonly Sessions _sessions;
     private readonly IUserManager _users;
     private readonly IServerConfigurationManager _config;
+    private readonly ServerGuard _guard;
 
-    public AdaptiveBitrateController(SwitchLog log, Sessions sessions, IUserManager users, IServerConfigurationManager config)
+    public AdaptiveBitrateController(SwitchLog log, Sessions sessions, IUserManager users, IServerConfigurationManager config, ServerGuard guard)
     {
+        _guard = guard;
         _log = log;
         _sessions = sessions;
         _users = users;
@@ -57,7 +59,20 @@ public sealed class AdaptiveBitrateController : ControllerBase
         }
     }
 
-    /// <summary>Mesure du serveur pour une lecture (débit d'envoi, avance du lecteur, décisions), ou null.</summary>
+    /// <summary>État de la protection du serveur : charge mesurée, plafond appliqué, disjoncteur, dernière limite.</summary>
+    private object GuardState(string? lang)
+    {
+        var o = Plugin.Instance?.Configuration.GuardOptions() ?? new GuardOptions().Sanitized();
+        var l = _guard.Load();
+        return new
+        {
+            enabled = o.Enabled, encodes = l.VideoEncodes, max = o.Enabled && o.Encodes ? Guard.MaxEncodes(o, l) : null, hardware = l.Hardware, cores = l.Cores,
+            slow = l.SlowEncodes, breakerOpen = l.BreakerOpen, failures = _guard.RecentFailures,
+            lastLimit = ServerGuard.LastLimit is { } x ? new { at = x.At, reason = Texts.T(x.Reason, lang) } : null,
+        };
+    }
+
+    /// <summary>Mesure du serveur pour une lecture (débit d'envoi, avance du lecteur, attente de l'encodeur), ou null.</summary>
     private object? Measure(string session)
     {
         if (_sessions.Get(session) is not { } s)
@@ -65,20 +80,17 @@ public sealed class AdaptiveBitrateController : ControllerBase
             return null;
         }
 
-        var o = Plugin.Instance?.Configuration.GovernorOptions() ?? new GovernorOptions().Sanitized();
         lock (s)
         {
-            var g = s.Governor;
+            var g = s.Meter;
             return new
             {
                 // débit du lien quand il freine les livraisons ; sinon seulement un minimum (le lien suit)
                 rateKbps = g.Rate is double r ? (int)(r / 1000) : (int?)null, floorKbps = g.Floor is double f ? (int)(f / 1000) : (int?)null, lead = g.Lead is double l ? Math.Round(l, 1) : (double?)null,
-                served = g.Current, held = g.Held, anticipated = g.Anticipated, samples = g.Samples, pilotable = s.Pilotable,
+                rung = s.LastRung, samples = g.Samples,
                 bounds = g.Bounds, jumps = g.Jumps, deliveries = g.Deliveries.Select(x => new { bytes = x.Bytes, seconds = x.Seconds, lead = x.Lead, kind = x.Kind }), segment = Math.Round(g.SegmentSeconds, 1),
                 encoderWait = g.EncoderLoad is double w ? Math.Round(w * g.SegmentSeconds, 2) : (double?)null,
-                // valeurs réellement appliquées (réglées, ou automatiques pour cette lecture)
-                margin = Math.Round(g.MarginFor(o), 2), minChange = Math.Round(g.MinChangeFor(o), 1), minSamples = g.MinSamplesFor(o),
-                startup = Governor.Startup is double st ? Math.Round(st, 1) : (double?)null,
+                startup = Meter.Startup is double st ? Math.Round(st, 1) : (double?)null,
             };
         }
     }
@@ -145,9 +157,10 @@ public sealed class AdaptiveBitrateController : ControllerBase
             tested,
             compatible = !HlsFilter.Incompatible,
             lastSkip = HlsFilter.LastSkip is { } s ? Texts.T(s, lang) : null,
-            startup = Governor.Startup is double st ? Math.Round(st, 1) : (double?)null,
-            startupSamples = Governor.RecentStartups().Select(x => Math.Round(x, 3)),
+            startup = Meter.Startup is double st ? Math.Round(st, 1) : (double?)null,
+            startupSamples = Meter.RecentStartups().Select(x => Math.Round(x, 3)),
             encoding = EncodingSettings(),
+            guard = GuardState(lang),
             sessions = _log.Recent().Select(x => new
             {
                 title = x.Title, client = x.Client, offered = x.Offered, down = x.Down, up = x.Up,

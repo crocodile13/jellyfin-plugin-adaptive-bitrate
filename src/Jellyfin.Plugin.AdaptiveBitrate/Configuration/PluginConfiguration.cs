@@ -85,32 +85,33 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public DebugOverlay DebugOverlay { get; set; } = DebugOverlay.Off;
 
     /// <summary>
-    /// Le serveur pilote la qualité envoyée (sinon il mesure seulement, pour la surcouche et la page). Coupé par défaut :
-    /// vérifié dans le navigateur (changements de qualité réduits d'un quart, sans coupure de plus), pas encore sur les
-    /// applications TV.
+    /// Protection du serveur : une nouvelle lecture reçoit le comportement normal de Jellyfin (ou une échelle courte)
+    /// quand le serveur ne suit plus. Coupée : aucune des mesures ci-dessous.
     /// </summary>
-    public bool ServerControl { get; set; }
+    public bool Protection { get; set; } = true;
 
-    /// <summary>Après une descente, secondes avant de laisser remonter.</summary>
-    public int HoldAfterDownSeconds { get; set; } = 30;
+    /// <summary>Flux adaptatif à la place de la lecture directe seulement si le dossier des transcodages a la place.</summary>
+    public bool GuardDisk { get; set; } = true;
 
-    /// <summary>Secondes au moins entre deux changements décidés par le serveur (0 = automatique, selon la durée des segments).</summary>
-    public int MinChangeSeconds { get; set; }
+    /// <summary>Plafond d'encodages vidéo simultanés sur le serveur.</summary>
+    public bool GuardEncodes { get; set; } = true;
 
-    /// <summary>Descendre d'avance quand le débit mesuré ne suffit plus (coupé : voir <see cref="GovernorOptions.AnticipateDown"/>).</summary>
-    public bool AnticipateDown { get; set; }
+    /// <summary>Plafond d'encodages vidéo simultanés (0 = automatique : selon les cœurs, aucun avec accélération matérielle).</summary>
+    public int MaxEncodes { get; set; }
 
-    /// <summary>Marge de débit (une qualité n'est gardée ou atteinte que si le débit mesuré dépasse son débit × cette marge ; 0 = automatique, selon la régularité de la connexion).</summary>
-    public double Margin { get; set; }
+    /// <summary>Pas de nouvelle échelle tant qu'un encodage d'une lecture adaptative ne suit plus le temps réel.</summary>
+    public bool GuardSlow { get; set; } = true;
 
-    /// <summary>Segments mesurés au moins avant une décision du serveur (0 = automatique, selon la durée des segments).</summary>
-    public int MinSamples { get; set; }
+    /// <summary>Disjoncteur sur les encodages en échec.</summary>
+    public bool GuardFailures { get; set; } = true;
 
-    /// <summary>Réglages du pilotage pour le moteur.</summary>
-    public GovernorOptions GovernorOptions() => new GovernorOptions
+    /// <summary>Échelle réduite à deux qualités quand il ne reste qu'une place sous le plafond.</summary>
+    public bool GuardReduce { get; set; } = true;
+
+    /// <summary>Réglages de la protection pour le moteur.</summary>
+    public GuardOptions GuardOptions() => new GuardOptions
     {
-        Enabled = ServerControl, HoldAfterDownSeconds = HoldAfterDownSeconds, MinChangeSeconds = MinChangeSeconds,
-        AnticipateDown = AnticipateDown, Margin = Margin, MinSamples = MinSamples,
+        Enabled = Protection, Disk = GuardDisk, Encodes = GuardEncodes, MaxEncodes = MaxEncodes, Slow = GuardSlow, Failures = GuardFailures, Reduce = GuardReduce,
     }.Sanitized();
 
     /// <summary>Réglages de l'échelle pour le moteur.</summary>

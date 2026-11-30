@@ -22,6 +22,10 @@ réelle, d'adresse, de nom de machine ni de secret.
 - Même `PlaySessionId` pour toutes les marches : quand une marche démarre son encodage, Jellyfin arrête celui des autres
   (`KillTranscodingJobs(deviceId, playSessionId)` dans `DynamicHlsController`) : un seul ffmpeg à la fois.
 - `GetVariantHlsVideoPlaylist` (main.m3u8) : noté dans `SwitchLog` (borné, en mémoire) pour la page.
+- Pilotage par le serveur retiré (1.2.0) : en fMP4 (ce que reçoit Chrome), un segment d'une autre qualité derrière l'en-tête
+  d'initialisation casse l'image, le serveur ne pouvait que mesurer ; le test « serveur pilote » comparait deux lectures
+  identiques. Piège voisin : dans une même lecture, Jellyfin nomme ses fichiers par lecture et non par qualité, et sert tel
+  quel un segment déjà sur le disque quelle que soit la qualité demandée (comparer deux qualités : deux lectures).
 - `PlaybackInfoFilter` (option `PreferAdaptive`, coupée) : `enableDirectPlay` = false dans la requête (le paramètre de la
   requête l'emporte sur le corps, `MediaInfoController`).
 
@@ -29,8 +33,11 @@ réelle, d'adresse, de nom de machine ni de secret.
 
 - `src/AdaptiveBitrate.Core/` : pur, testable seul. `Ladder` (marches : débit × Step jusqu'au minimum, hauteur continue
   1080 × (débit/5,8 Mb/s)^0,52 ramenée à 30 images/s, jamais plus que la source), `MasterPlaylist` (lecture, fusion),
-  `Policy` (quand l'échelle s'applique), `SwitchLog`, `Texts` (+ `english.json`, `german.json`, `spanish.json`).
-- `src/Jellyfin.Plugin.AdaptiveBitrate/` : `HlsFilter`, `PlaybackInfoFilter`, `Api/AdaptiveBitrateController`
+  `Policy` (quand l'échelle s'applique), `Meter` (mesure d'une lecture : débit de livraison, avance du lecteur,
+  attente de l'encodeur ; le lecteur choisit seul sa qualité, le serveur ne pilote pas), `Guard` (protection du serveur :
+  admission d'une nouvelle lecture, plafond automatique, disjoncteur), `SwitchLog`, `Texts` (+ `english.json`, `german.json`, `spanish.json`).
+- `src/Jellyfin.Plugin.AdaptiveBitrate/` : `HlsFilter`, `PlaybackInfoFilter`, `ServerGuard` (charge lue dans les sessions de
+  Jellyfin : `TranscodingInfo` sans vidéo directe), `Api/AdaptiveBitrateController`
   (`AdaptiveBitrate/Status`, `AdaptiveBitrate/I18n`, administration), `Web/configPage.html`.
 - `tests/AdaptiveBitrate.Tests/` (xUnit, sans `[Theory]`), `tests/client/configpage.test.mjs` (jsdom),
   `tests/integration/abr.py` (vrai Jellyfin : API, segments au changement de qualité, navigateur Chrome avec réseau bridé).

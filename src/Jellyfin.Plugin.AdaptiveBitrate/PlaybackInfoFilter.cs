@@ -33,9 +33,11 @@ public sealed class PlaybackInfoFilter : IAsyncActionFilter, IOrderedFilter
     private readonly IServerConfigurationManager _config;
     private readonly ILogger<PlaybackInfoFilter> _logger;
     private readonly Sessions _sessions;
+    private readonly ServerGuard _guard;
 
-    public PlaybackInfoFilter(IUserManager users, INetworkManager network, ILibraryManager library, IMediaSourceManager sources, IServerConfigurationManager config, Sessions sessions, ILogger<PlaybackInfoFilter> logger)
+    public PlaybackInfoFilter(IUserManager users, INetworkManager network, ILibraryManager library, IMediaSourceManager sources, IServerConfigurationManager config, Sessions sessions, ServerGuard guard, ILogger<PlaybackInfoFilter> logger)
     {
+        _guard = guard;
         _sessions = sessions;
         _config = config;
         _logger = logger;
@@ -67,13 +69,20 @@ public sealed class PlaybackInfoFilter : IAsyncActionFilter, IOrderedFilter
             if (Policy.Skip(cfg.Enabled, cfg.Scope, Policy.ParseClients(cfg.ExcludedClients), request) is null
                 && Policy.PreferAdaptive(cfg.AdaptiveStream, bitrate, PlayerMax(context), cfg.DirectHeadroom))
             {
+                // protection du serveur : un serveur qui ne suit plus garde la lecture directe (comme sans le plugin)
+                var guard = cfg.GuardOptions();
+                var (admission, _) = _guard.Admit(guard);
                 // place pour les segments : sinon la lecture directe reste (un dossier des transcodages plein casse la lecture)
                 var e = _config.GetEncodingOptions();
                 long need = Policy.DiskNeeded(source?.Size ?? 0, bitrate, e.EnableSegmentDeletion, e.SegmentKeepSeconds, e.EnableThrottling, e.ThrottleDelaySeconds);
                 long free = TranscodeFree(_config);
                 // les autres lectures en cours écrivent au même endroit : chacune compte pour autant
                 int others = _sessions.Active(TimeSpan.FromSeconds(45));   // une lecture tout juste finie ne compte plus
-                if (Policy.EnoughDisk(free, need * (1 + others)))
+                if (admission == Admission.Refused)
+                {
+                    // la lecture directe reste : rien ne s'encode
+                }
+                else if (!(guard.Enabled && guard.Disk) || Policy.EnoughDisk(free, need * (1 + others)))
                 {
                     context.ActionArguments["enableDirectPlay"] = false;
                 }

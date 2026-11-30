@@ -15,6 +15,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         services.AddSingleton<SwitchLog>();
         services.AddSingleton<Sessions>();
+        services.AddSingleton<ServerGuard>();
         services.AddSingleton<HlsFilter>();
         services.AddSingleton<PlaybackInfoFilter>();
         services.AddSingleton<IStartupFilter, ScriptInjection>();
